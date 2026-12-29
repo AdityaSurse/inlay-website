@@ -4,7 +4,7 @@ Marketing and enquiry website for Inlay, a small studio based in Pune.
 The front end is finished and approved; this repository is now adding a minimal serverless backend for the contact form.
 Enquiries are validated, saved to Neon Postgres, and emailed to the team via Resend through a single Vercel Function.
 
-> **Status:** Documentation phase only. No backend code has been written yet. Follow [`AGENTS.md`](./AGENTS.md) before making any changes.
+> **Status:** Phase 2 complete — `POST /api/contact` is implemented and tested locally (no database or email yet). Follow [`AGENTS.md`](./AGENTS.md) before making any changes.
 
 ## Tech stack
 
@@ -16,7 +16,8 @@ Enquiries are validated, saved to Neon Postgres, and emailed to the team via Res
 | Styling | Tailwind CSS | `^4.3.5` (`@tailwindcss/vite`) | Layout, theme tokens, responsive design |
 | Motion & icons | Framer Motion / Motion, GSAP, Lenis, Lucide React | `^15.0.3`, `^3.15.1`, `^1.3.32`, `^1.96.0` | Animations, smooth scroll, icons |
 | Runtime | Node.js | 22 or newer | Local tooling and Vercel Function runtime |
-| API (planned) | Vercel Function (`api/contact.ts`) | Node.js runtime, TypeScript | Handles `POST /api/contact` |
+| API | Vercel Function (`api/contact.ts`) | Node.js runtime, TypeScript, Zod (`^4.6.7`) | Handles `POST /api/contact` (validation & security checks) |
+| Tests | Vitest | `^5.1.2` | Direct unit tests for the `api/contact.ts` handler |
 | Database (planned) | Neon Postgres | Added via Vercel Marketplace | Stores enquiries and rate-limit records |
 | Email (planned) | Resend | Transactional email API | Notifies the Inlay team on each new enquiry |
 | Hosting (planned) | Vercel | Preview & production deploys | Serves static site, runs API, terminates custom domain |
@@ -56,13 +57,17 @@ inlay/
 ├── index.html                # 🔒 Locked front end
 ├── vite.config.ts            # 🔒 Locked front end
 │
-├── api/                      # Backend (planned) — Vercel Function(s), e.g. api/contact.ts
-├── server/                   # Backend (planned) — shared validation, spam, rate-limit and email helpers
+├── api/                      # Backend — public Vercel Function(s)
+│   └── contact.ts            # Web Standard POST /api/contact entry point
+├── server/                   # Backend — internal helpers (not public URLs)
+│   ├── contact-handler.ts    # Request lifecycle, headers, error mapping and logging
+│   └── contact-validation.ts # Zod schema, origin/content-type checks, 20 KB body reader
+├── tests/                    # Backend — Vitest suite
+│   └── contact.test.ts       # Tests POST /api/contact directly with Request objects
 ├── db/                       # Backend (planned) — Postgres schema and SQL migrations
-├── tests/                    # Backend (planned) — unit and integration tests for /api/contact
 ├── docs/                     # Backend (planned) — extra operational/architecture notes
 ├── scripts/                  # Backend (planned) — setup, migration or smoke-test scripts
-├── tsconfig.api.json         # Backend (planned) — TypeScript config for api/ and server/
+├── tsconfig.api.json         # Backend — TypeScript config for api/, server/, tests/, scripts/
 └── vercel.json               # Backend (planned) — Vercel routing and function configuration
 ```
 
@@ -207,7 +212,17 @@ flowchart LR
 
 ## API contract: `POST /api/contact`
 
-This is the planned contract for `api/contact.ts`. The existing front end (`src/lib/contact.ts`) already sends the request shape below and treats any `2xx` status as success and any non-`2xx` status as failure.
+`api/contact.ts` implements validation, origin, content-type, and body-size checks now (no database or email yet). Responses use `{ "ok": true }` on success and `{ "ok": false, "error": "<short code>" }` on failure, always include `Cache-Control: no-store`, and never add CORS headers. The existing front end (`src/lib/contact.ts`) treats any `2xx` status as success and any non-`2xx` status as failure.
+
+| Field | Type | Required | Rules |
+| --- | --- | --- | --- |
+| `name` | `string` | Yes | Trimmed, 1 to 100 chars, no line breaks (`\r`/`\n`) |
+| `email` | `string` | Yes | Trimmed, valid email up to 254 chars, no line breaks (`\r`/`\n`) |
+| `message` | `string` | Yes | Trimmed, 1 to 5000 chars (line breaks allowed) |
+| Body size | bytes | — | Max 20 KB (20,480 real UTF-8 bytes; `Content-Length` is ignored) |
+| `Origin` | header | Optional | If present, host must match the request host (`403` otherwise) |
+
+Implemented error codes: `method_not_allowed` (`405`, with `Allow: POST`), `forbidden_origin` (`403`), `unsupported_media_type` (`415`), `payload_too_large` (`413`), `invalid_json` / `validation_error` (`400`), `internal_error` (`500`). Rate limiting (`429`), database storage, and email notifications are scheduled for Phases 3–4.
 
 ### Request
 
@@ -410,9 +425,9 @@ Without `VITE_CONTACT_ENDPOINT` set, the contact form falls back to preparing a 
 ## Roadmap
 
 - [x] **Phase 1:** Documentation (`README.md`) and safe environment template (`.env.example`)
-- [ ] **Phase 2:** Database schema and migrations (`db/`), `tsconfig.api.json`, `vercel.json`, and minimal `api/contact.ts`
-- [ ] **Phase 3:** Request checks (`405`, `415`, `413`), input validation (`400`), spam check, hashed-IP rate limiting (`429`), and Neon Postgres persistence
-- [ ] **Phase 4:** Resend notification emails, error handling (`500`), and automated tests (`tests/`)
+- [x] **Phase 2:** `POST /api/contact` Vercel Function (`api/contact.ts`, `server/`), `tsconfig.api.json`, `check:api`, request checks (`405`, `403`, `415`, `413`), Zod validation (`400`), and Vitest tests (`tests/contact.test.ts`)
+- [ ] **Phase 3:** Database schema and migrations (`db/`), spam check, hashed-IP rate limiting (`429`), and Neon Postgres persistence
+- [ ] **Phase 4:** Resend notification emails and integration tests
 - [ ] **Phase 5:** Vercel deployment, Neon & Resend integration, custom domain setup, and pre-launch checks
 
 ## Before launch
