@@ -4,9 +4,11 @@ import { neon } from "@neondatabase/serverless";
 export const RATE_LIMIT_MAX = 5;
 export const RATE_LIMIT_WINDOW_MS = 60 * 60 * 1000;
 export const DUPLICATE_WINDOW_MS = 10 * 60 * 1000;
+export const DAILY_NOTIFY_LIMIT = 80;
 export const DB_TIMEOUT_MS = 5_000;
 
 export type DeploymentEnvironment = "production" | "preview" | "development";
+export type NotifyStatus = "pending" | "sent" | "failed" | "skipped";
 
 export interface EnquiryInsertInput {
   name: string;
@@ -17,17 +19,26 @@ export interface EnquiryInsertInput {
 }
 
 export type SaveEnquiryResult =
-  | { outcome: "saved"; id: string }
+  | {
+      outcome: "saved";
+      id: string;
+      createdAt: Date;
+      notifyStatus: "pending" | "skipped";
+    }
   | { outcome: "duplicate" }
   | { outcome: "rate_limited"; retryAfterSeconds: number };
 
 export interface EnquiryRepository {
   saveEnquiry(input: EnquiryInsertInput, nowMs: number): Promise<SaveEnquiryResult>;
+  updateNotifyStatus(id: string, notifyStatus: Exclude<NotifyStatus, "pending">): Promise<void>;
 }
 
 interface SaveQueryRow {
   is_duplicate: boolean;
   is_inserted: boolean;
+  inserted_id: string | null;
+  inserted_created_at: Date | string | null;
+  inserted_notify_status: "pending" | "skipped" | null;
   recent_count: number;
   window_oldest_at: Date | string | null;
 }
@@ -59,19 +70,51 @@ const SAVE_ENQUIRY_SQL = `
       ) AS window_oldest_at
     FROM recent_by_ip
   ),
+  daily_notify AS (
+    SELECT count(*)::int AS notify_count
+    FROM enquiries
+    WHERE created_at >= $10::timestamptz
+      AND notify_status IN ('sent', 'pending')
+  ),
   inserted AS (
-    INSERT INTO enquiries (id, name, email, message, environment, ip_hash)
-    SELECT $9::uuid, $1::text, $2::text, $3::text, $4::text, $5::text
+    INSERT INTO enquiries (id, name, email, message, environment, ip_hash, notify_status)
+    SELECT
+      $9::uuid,
+      $1::text,
+      $2::text,
+      $3::text,
+      $4::text,
+      $5::text,
+      CASE
+        WHEN (SELECT notify_count FROM daily_notify) >= $11::int THEN 'skipped'
+        ELSE 'pending'
+      END
     WHERE NOT EXISTS (SELECT 1 FROM recent_dup)
       AND (SELECT recent_count FROM rate_state) < $8::int
-    RETURNING id
+    RETURNING id, created_at, notify_status
   )
   SELECT
     EXISTS (SELECT 1 FROM recent_dup) AS is_duplicate,
     EXISTS (SELECT 1 FROM inserted) AS is_inserted,
+    (SELECT id FROM inserted) AS inserted_id,
+    (SELECT created_at FROM inserted) AS inserted_created_at,
+    (SELECT notify_status FROM inserted) AS inserted_notify_status,
     (SELECT recent_count FROM rate_state) AS recent_count,
     (SELECT window_oldest_at FROM rate_state) AS window_oldest_at
 `;
+
+const UPDATE_NOTIFY_STATUS_SQL = `
+  UPDATE enquiries
+  SET notify_status = $2::text
+  WHERE id = $1::uuid
+`;
+
+export function getUtcDayStartIso(nowMs: number): string {
+  const date = new Date(nowMs);
+  return new Date(
+    Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()),
+  ).toISOString();
+}
 
 export function extractClientIp(request: Request): string {
   const forwardedFor = request.headers.get("x-forwarded-for");
@@ -120,7 +163,9 @@ export function createNeonEnquiryRepository(
       const id = randomUUID();
       const duplicateCutoffIso = new Date(nowMs - DUPLICATE_WINDOW_MS).toISOString();
       const rateWindowCutoffIso = new Date(nowMs - RATE_LIMIT_WINDOW_MS).toISOString();
+      const utcDayStartIso = getUtcDayStartIso(nowMs);
       const dedupeKey = `${input.email.toLowerCase()}\0${input.message}`;
+      const dailyLockKey = `daily_notify:${utcDayStartIso.slice(0, 10)}`;
 
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -133,8 +178,11 @@ export function createNeonEnquiryRepository(
         const results = await sql.transaction((txn) => [
           txn.query("SET LOCAL statement_timeout = 5000"),
           txn.query(
-            "SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0)), pg_advisory_xact_lock(hashtextextended($2::text, 1))",
-            [input.ipHash, dedupeKey],
+            `SELECT
+              pg_advisory_xact_lock(hashtextextended($1::text, 0)),
+              pg_advisory_xact_lock(hashtextextended($2::text, 1)),
+              pg_advisory_xact_lock(hashtextextended($3::text, 2))`,
+            [input.ipHash, dedupeKey, dailyLockKey],
           ),
           txn.query(SAVE_ENQUIRY_SQL, [
             input.name,
@@ -146,6 +194,8 @@ export function createNeonEnquiryRepository(
             rateWindowCutoffIso,
             RATE_LIMIT_MAX,
             id,
+            utcDayStartIso,
+            DAILY_NOTIFY_LIMIT,
           ]),
         ]);
 
@@ -160,7 +210,18 @@ export function createNeonEnquiryRepository(
         }
 
         if (row.is_inserted) {
-          return { outcome: "saved", id };
+          const createdAt =
+            row.inserted_created_at instanceof Date
+              ? row.inserted_created_at
+              : row.inserted_created_at
+                ? new Date(row.inserted_created_at)
+                : new Date(nowMs);
+          return {
+            outcome: "saved",
+            id: row.inserted_id ?? id,
+            createdAt,
+            notifyStatus: row.inserted_notify_status ?? "pending",
+          };
         }
 
         const oldestMs =
@@ -177,6 +238,26 @@ export function createNeonEnquiryRepository(
             nowMs,
           ),
         };
+      } finally {
+        clearTimeout(timer);
+      }
+    },
+
+    async updateNotifyStatus(
+      id: string,
+      notifyStatus: Exclude<NotifyStatus, "pending">,
+    ): Promise<void> {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), timeoutMs);
+
+      try {
+        const sql = neon(databaseUrl, {
+          fetchOptions: { signal: controller.signal },
+        });
+        await sql.transaction((txn) => [
+          txn.query("SET LOCAL statement_timeout = 5000"),
+          txn.query(UPDATE_NOTIFY_STATUS_SQL, [id, notifyStatus]),
+        ]);
       } finally {
         clearTimeout(timer);
       }

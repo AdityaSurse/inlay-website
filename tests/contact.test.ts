@@ -11,25 +11,35 @@ import {
   MESSAGE_MAX_LENGTH,
   NAME_MAX_LENGTH,
 } from "../server/contact-validation.js";
+import type { EmailMessage, EmailSender } from "../server/email.js";
 import {
+  DAILY_NOTIFY_LIMIT,
   DUPLICATE_WINDOW_MS,
   RATE_LIMIT_MAX,
   RATE_LIMIT_WINDOW_MS,
   computeRetryAfterSeconds,
+  getUtcDayStartIso,
   hashIp,
   type DeploymentEnvironment,
   type EnquiryInsertInput,
   type EnquiryRepository,
+  type NotifyStatus,
   type SaveEnquiryResult,
 } from "../server/enquiries-repo.js";
 
 const API_URL = "https://inlay.example/api/contact";
 const TEST_SALT = "test-only-ip-hash-salt-not-a-real-secret";
 const TEST_DB_URL = "postgresql://fake:fake@localhost/fake_test_db";
+const TEST_RESEND_KEY = "re_test_fake_key_not_real";
+const TEST_FROM = "Inlay Website <hello@inlay.example>";
+const TEST_TO = "team@inlay.example";
 
 const BASE_ENV: Record<string, string | undefined> = {
   DATABASE_URL: TEST_DB_URL,
   IP_HASH_SALT: TEST_SALT,
+  RESEND_API_KEY: TEST_RESEND_KEY,
+  CONTACT_FROM_EMAIL: TEST_FROM,
+  CONTACT_TO_EMAIL: TEST_TO,
   VERCEL_ENV: "preview",
 };
 
@@ -43,12 +53,13 @@ interface StoredEnquiry extends EnquiryInsertInput {
   id: string;
   createdAtMs: number;
   status: "new";
-  notifyStatus: "pending";
+  notifyStatus: NotifyStatus;
 }
 
 interface FakeRepoOptions {
   failWith?: Error;
   delayMs?: number;
+  failUpdateNotify?: boolean;
 }
 
 class FakeEnquiryRepository implements EnquiryRepository {
@@ -96,15 +107,25 @@ class FakeEnquiryRepository implements EnquiryRepository {
         };
       }
 
+      const dayStartMs = Date.parse(getUtcDayStartIso(nowMs));
+      const dailyCount = this.rows.filter(
+        (row) =>
+          row.createdAtMs >= dayStartMs &&
+          (row.notifyStatus === "sent" || row.notifyStatus === "pending"),
+      ).length;
+
+      const notifyStatus: "pending" | "skipped" =
+        dailyCount >= DAILY_NOTIFY_LIMIT ? "skipped" : "pending";
+
       const id = randomUUID();
       this.rows.push({
         ...input,
         id,
         createdAtMs: nowMs,
         status: "new",
-        notifyStatus: "pending",
+        notifyStatus,
       });
-      return { outcome: "saved", id };
+      return { outcome: "saved", id, createdAt: new Date(nowMs), notifyStatus };
     };
 
     const resultPromise = this.tail.then(run);
@@ -113,6 +134,45 @@ class FakeEnquiryRepository implements EnquiryRepository {
       () => undefined,
     );
     return resultPromise;
+  }
+
+  async updateNotifyStatus(
+    id: string,
+    notifyStatus: Exclude<NotifyStatus, "pending">,
+  ): Promise<void> {
+    if (this.options.failUpdateNotify) {
+      throw new Error("update_notify_failed");
+    }
+    const row = this.rows.find((entry) => entry.id === id);
+    if (row) {
+      row.notifyStatus = notifyStatus;
+    }
+  }
+}
+
+interface FakeEmailOptions {
+  failWith?: Error;
+  delayMs?: number;
+  onSend?: (message: EmailMessage) => void;
+}
+
+class FakeEmailSender implements EmailSender {
+  readonly sent: Array<{ message: EmailMessage; timeoutMs: number }> = [];
+  private options: FakeEmailOptions;
+
+  constructor(options: FakeEmailOptions = {}) {
+    this.options = options;
+  }
+
+  async send(message: EmailMessage, timeoutMs: number): Promise<void> {
+    this.sent.push({ message, timeoutMs });
+    this.options.onSend?.(message);
+    if (this.options.delayMs) {
+      await new Promise((resolve) => setTimeout(resolve, this.options.delayMs));
+    }
+    if (this.options.failWith) {
+      throw this.options.failWith;
+    }
   }
 }
 
@@ -163,11 +223,13 @@ describe("POST /api/contact", () => {
   let infoSpy: ReturnType<typeof vi.spyOn>;
   let errorSpy: ReturnType<typeof vi.spyOn>;
   let fakeDb: FakeEnquiryRepository;
+  let fakeEmail: FakeEmailSender;
   let currentNow: number;
 
   function makeDeps(overrides: Partial<ContactHandlerDeps> = {}): ContactHandlerDeps {
     return {
       repository: fakeDb,
+      emailSender: fakeEmail,
       env: { ...BASE_ENV },
       now: () => currentNow,
       ...overrides,
@@ -178,6 +240,7 @@ describe("POST /api/contact", () => {
     infoSpy = vi.spyOn(console, "info").mockImplementation(() => {});
     errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
     fakeDb = new FakeEnquiryRepository();
+    fakeEmail = new FakeEmailSender();
     currentNow = Date.parse("2026-12-29T12:00:00.000Z");
   });
 
@@ -193,8 +256,17 @@ describe("POST /api/contact", () => {
     assertCommonSecurityHeaders(response);
   });
 
-  it("accepts a valid enquiry, hashes IP with HMAC-SHA256, and saves to repository", async () => {
+  it("accepts a valid enquiry, hashes IP, saves first, sends notification, and sets notify_status=sent", async () => {
     const rawIp = "203.0.113.42";
+    const order: string[] = [];
+    const trackedEmail = new FakeEmailSender({
+      onSend: () => {
+        expect(fakeDb.rows).toHaveLength(1);
+        expect(fakeDb.rows[0]?.notifyStatus).toBe("pending");
+        order.push("email_sent");
+      },
+    });
+
     const response = await handleContactRequest(
       makeRequest(VALID_PAYLOAD, {
         headers: {
@@ -202,12 +274,17 @@ describe("POST /api/contact", () => {
           "x-forwarded-for": `${rawIp}, 10.0.0.1`,
         },
       }),
-      makeDeps({ env: { ...BASE_ENV, VERCEL_ENV: "production" } }),
+      makeDeps({
+        emailSender: trackedEmail,
+        env: { ...BASE_ENV, VERCEL_ENV: "production" },
+      }),
     );
+    order.push("responded");
 
     expect(response.status).toBe(200);
     assertCommonSecurityHeaders(response);
     expect(await response.json()).toEqual({ ok: true });
+    expect(order).toEqual(["email_sent", "responded"]);
 
     expect(fakeDb.rows).toHaveLength(1);
     const saved = fakeDb.rows[0];
@@ -215,10 +292,170 @@ describe("POST /api/contact", () => {
     expect(saved.email).toBe(VALID_PAYLOAD.email);
     expect(saved.message).toBe(VALID_PAYLOAD.message);
     expect(saved.status).toBe("new");
-    expect(saved.notifyStatus).toBe("pending");
+    expect(saved.notifyStatus).toBe("sent");
     expect(saved.environment).toBe("production");
     expect(saved.ipHash).toBe(hashIp(rawIp, TEST_SALT));
     expect(saved.ipHash).not.toContain(rawIp);
+
+    expect(trackedEmail.sent).toHaveLength(1);
+    const sentCall = trackedEmail.sent[0];
+    expect(sentCall.timeoutMs).toBe(8_000);
+    expect(sentCall.message.from).toBe(TEST_FROM);
+    expect(sentCall.message.to).toBe(TEST_TO);
+    expect(sentCall.message.to).not.toBe(VALID_PAYLOAD.email);
+    expect(sentCall.message.replyTo).toBe(VALID_PAYLOAD.email);
+    expect(sentCall.message.subject).toBe(`New enquiry from ${VALID_PAYLOAD.name}`);
+    expect(sentCall.message.idempotencyKey).toBe(saved.id);
+    expect(sentCall.message.text).toContain(saved.id);
+    expect(sentCall.message.text).toContain("IST");
+    expect(sentCall.message.text).toContain("5:30 pm");
+    expect(sentCall.message.text).toContain(VALID_PAYLOAD.message);
+    expect(sentCall.message.html).toContain(saved.id);
+    expect(sentCall.message.html).toContain("IST");
+  });
+
+  it("prefixes subject with [TEST] in preview and development environments", async () => {
+    await handleContactRequest(
+      makeRequest(VALID_PAYLOAD),
+      makeDeps({ env: { ...BASE_ENV, VERCEL_ENV: "preview" } }),
+    );
+    expect(fakeEmail.sent[0]?.message.subject).toBe(
+      `[TEST] New enquiry from ${VALID_PAYLOAD.name}`,
+    );
+
+    await handleContactRequest(
+      makeRequest({ ...VALID_PAYLOAD, message: "Second enquiry" }),
+      makeDeps({ env: { ...BASE_ENV, VERCEL_ENV: "development" } }),
+    );
+    expect(fakeEmail.sent[1]?.message.subject).toBe(
+      `[TEST] New enquiry from ${VALID_PAYLOAD.name}`,
+    );
+  });
+
+  it("escapes HTML inside visitor name and message while keeping plain text readable", async () => {
+    const xssName = `<script>alert("xss")</script> & 'Co'`;
+    const xssMessage = `Hello <b>world</b> <img src=x onerror="steal()"> & 'friends'`;
+
+    const response = await handleContactRequest(
+      makeRequest({
+        name: xssName,
+        email: "asha@example.com",
+        message: xssMessage,
+      }),
+      makeDeps(),
+    );
+    expect(response.status).toBe(200);
+    expect(fakeEmail.sent).toHaveLength(1);
+
+    const { html, text } = fakeEmail.sent[0].message;
+    expect(html).not.toContain("<script>");
+    expect(html).not.toContain("<img");
+    expect(html).toContain("&lt;script&gt;alert(&quot;xss&quot;)&lt;/script&gt; &amp; &#39;Co&#39;");
+    expect(html).toContain(
+      "&lt;b&gt;world&lt;/b&gt; &lt;img src=x onerror=&quot;steal()&quot;&gt; &amp; &#39;friends&#39;",
+    );
+    expect(text).toContain(xssName);
+    expect(text).toContain(xssMessage);
+  });
+
+  it("still returns 200 and marks notify_status=failed when email sending fails", async () => {
+    const failingEmail = new FakeEmailSender({
+      failWith: new Error("resend_http_500 secret_api_key"),
+    });
+
+    const response = await handleContactRequest(
+      makeRequest(VALID_PAYLOAD),
+      makeDeps({ emailSender: failingEmail }),
+    );
+    expect(response.status).toBe(200);
+    assertCommonSecurityHeaders(response);
+    expect(await response.json()).toEqual({ ok: true });
+    expect(fakeDb.rows).toHaveLength(1);
+    expect(fakeDb.rows[0]?.notifyStatus).toBe("failed");
+  });
+
+  it("still returns 200 and marks notify_status=failed when email sending times out", async () => {
+    const slowEmail = new FakeEmailSender({ delayMs: 120 });
+
+    const response = await handleContactRequest(
+      makeRequest(VALID_PAYLOAD),
+      makeDeps({ emailSender: slowEmail, emailTimeoutMs: 25 }),
+    );
+    expect(response.status).toBe(200);
+    assertCommonSecurityHeaders(response);
+    expect(await response.json()).toEqual({ ok: true });
+    expect(fakeDb.rows).toHaveLength(1);
+    expect(fakeDb.rows[0]?.notifyStatus).toBe("failed");
+  });
+
+  it("still returns 200 if updating notify_status fails after saving", async () => {
+    const flakyRepo = new FakeEnquiryRepository({ failUpdateNotify: true });
+    const response = await handleContactRequest(
+      makeRequest(VALID_PAYLOAD),
+      makeDeps({ repository: flakyRepo }),
+    );
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ ok: true });
+    expect(flakyRepo.rows).toHaveLength(1);
+  });
+
+  it.each(["RESEND_API_KEY", "CONTACT_FROM_EMAIL", "CONTACT_TO_EMAIL"])(
+    "logs only missing email env var name (%s), marks failed, and still returns 200",
+    async (envName) => {
+      const env = { ...BASE_ENV };
+      delete env[envName];
+
+      const response = await handleContactRequest(
+        makeRequest(VALID_PAYLOAD),
+        makeDeps({ env }),
+      );
+      expect(response.status).toBe(200);
+      expect(await response.json()).toEqual({ ok: true });
+      expect(fakeEmail.sent).toHaveLength(0);
+      expect(fakeDb.rows[0]?.notifyStatus).toBe("failed");
+
+      expect(errorSpy).toHaveBeenCalledTimes(1);
+      const logged = String(errorSpy.mock.calls[0]?.[0]);
+      expect(logged).toContain(envName);
+      expect(logged).not.toContain(TEST_RESEND_KEY);
+    },
+  );
+
+  it("saves with notify_status=skipped and does not send after 80 notifications in one UTC day", async () => {
+    const dayStartMs = Date.parse(getUtcDayStartIso(currentNow));
+    for (let i = 0; i < DAILY_NOTIFY_LIMIT; i += 1) {
+      fakeDb.rows.push({
+        id: randomUUID(),
+        createdAtMs: dayStartMs + i * 1000,
+        name: `Prior ${i}`,
+        email: `prior${i}@example.com`,
+        message: `Prior message ${i}`,
+        environment: "production",
+        ipHash: `other-ip-${i}`,
+        status: "new",
+        notifyStatus: "sent",
+      });
+    }
+
+    const skippedResponse = await handleContactRequest(
+      makeRequest(VALID_PAYLOAD),
+      makeDeps(),
+    );
+    expect(skippedResponse.status).toBe(200);
+    expect(await skippedResponse.json()).toEqual({ ok: true });
+    expect(fakeEmail.sent).toHaveLength(0);
+    const saved = fakeDb.rows[fakeDb.rows.length - 1];
+    expect(saved?.notifyStatus).toBe("skipped");
+
+    // Next UTC day resets the daily limit
+    currentNow = dayStartMs + 24 * 60 * 60 * 1000 + 60_000;
+    const nextDayResponse = await handleContactRequest(
+      makeRequest({ ...VALID_PAYLOAD, message: "Next day enquiry" }),
+      makeDeps(),
+    );
+    expect(nextDayResponse.status).toBe(200);
+    expect(fakeEmail.sent).toHaveLength(1);
+    expect(fakeDb.rows[fakeDb.rows.length - 1]?.notifyStatus).toBe("sent");
   });
 
   it.each<[string | undefined, DeploymentEnvironment]>([
@@ -334,10 +571,11 @@ describe("POST /api/contact", () => {
     assertCommonSecurityHeaders(marathiResponse);
     expect(await marathiResponse.json()).toEqual({ ok: true });
     expect(fakeDb.rows).toHaveLength(2);
+    expect(fakeEmail.sent).toHaveLength(2);
   });
 
   describe("duplicates (10-minute window)", () => {
-    it("returns 200 without saving a second copy for same email (case-insensitive) and message within 10 min", async () => {
+    it("returns 200 without saving or emailing a second time within 10 min", async () => {
       const first = await handleContactRequest(makeRequest(VALID_PAYLOAD), makeDeps());
       expect(first.status).toBe(200);
 
@@ -352,9 +590,10 @@ describe("POST /api/contact", () => {
       expect(second.status).toBe(200);
       expect(await second.json()).toEqual({ ok: true });
       expect(fakeDb.rows).toHaveLength(1);
+      expect(fakeEmail.sent).toHaveLength(1);
     });
 
-    it("saves a new copy once the 10-minute duplicate window has passed", async () => {
+    it("saves and emails again once the 10-minute duplicate window has passed", async () => {
       const first = await handleContactRequest(makeRequest(VALID_PAYLOAD), makeDeps());
       expect(first.status).toBe(200);
 
@@ -362,6 +601,7 @@ describe("POST /api/contact", () => {
       const second = await handleContactRequest(makeRequest(VALID_PAYLOAD), makeDeps());
       expect(second.status).toBe(200);
       expect(fakeDb.rows).toHaveLength(2);
+      expect(fakeEmail.sent).toHaveLength(2);
     });
 
     it("treats a double click on the 5th enquiry as 200 instead of 429", async () => {
@@ -384,6 +624,7 @@ describe("POST /api/contact", () => {
       );
       expect(doubleClick.status).toBe(200);
       expect(fakeDb.rows).toHaveLength(RATE_LIMIT_MAX);
+      expect(fakeEmail.sent).toHaveLength(RATE_LIMIT_MAX);
     });
   });
 
@@ -412,7 +653,6 @@ describe("POST /api/contact", () => {
       expect(await blocked.json()).toEqual({ ok: false, error: "rate_limited" });
       expect(blocked.headers.get("retry-after")).toBe("3000");
 
-      // Different IP is unaffected
       const otherIp = await handleContactRequest(
         makeRequest(
           { ...VALID_PAYLOAD, message: "From another IP" },
@@ -427,7 +667,6 @@ describe("POST /api/contact", () => {
       );
       expect(otherIp.status).toBe(200);
 
-      // After the first enquiry ages past 1 hour, a new one is allowed
       currentNow += 50 * 60 * 1000 + 1;
       const allowedAgain = await handleContactRequest(
         makeRequest({ ...VALID_PAYLOAD, message: "Enquiry #7" }, { headers }),
@@ -458,11 +697,12 @@ describe("POST /api/contact", () => {
       expect(statuses.filter((code) => code === 200)).toHaveLength(RATE_LIMIT_MAX);
       expect(statuses.filter((code) => code === 429)).toHaveLength(3);
       expect(fakeDb.rows).toHaveLength(RATE_LIMIT_MAX);
+      expect(fakeEmail.sent).toHaveLength(RATE_LIMIT_MAX);
     });
   });
 
   describe("database failures, timeouts, and missing env vars (500)", () => {
-    it("returns 500 internal_error when database save throws and leaks no details", async () => {
+    it("returns 500 internal_error when database save throws and does not send email", async () => {
       const failingRepo = new FakeEnquiryRepository({
         failWith: new Error("password authentication failed for postgres://secret"),
       });
@@ -473,6 +713,7 @@ describe("POST /api/contact", () => {
       );
       expect(response.status).toBe(500);
       assertCommonSecurityHeaders(response);
+      expect(fakeEmail.sent).toHaveLength(0);
       const bodyText = await response.text();
       expect(JSON.parse(bodyText)).toEqual({ ok: false, error: "internal_error" });
       expect(bodyText).not.toContain("secret");
@@ -489,6 +730,7 @@ describe("POST /api/contact", () => {
       expect(response.status).toBe(500);
       assertCommonSecurityHeaders(response);
       expect(await response.json()).toEqual({ ok: false, error: "internal_error" });
+      expect(fakeEmail.sent).toHaveLength(0);
     });
 
     it.each(["DATABASE_URL", "IP_HASH_SALT"])(

@@ -4,7 +4,7 @@ Marketing and enquiry website for Inlay, a small studio based in Pune.
 The front end is finished and approved; this repository is now adding a minimal serverless backend for the contact form.
 Enquiries are validated, saved to Neon Postgres, and emailed to the team via Resend through a single Vercel Function.
 
-> **Status:** Phase 3 complete — `POST /api/contact` validates, hashes IPs, enforces rate limits/duplicates, and saves enquiries to Neon Postgres (email notifications coming in Phase 4). Follow [`AGENTS.md`](./AGENTS.md) before making any changes.
+> **Status:** Phase 4 complete — `POST /api/contact` validates, hashes IPs, enforces rate limits/duplicates, saves enquiries to Neon Postgres, and sends awaited Resend notifications with an 80/day cap. Follow [`AGENTS.md`](./AGENTS.md) before making any changes.
 
 ## Tech stack
 
@@ -19,7 +19,7 @@ Enquiries are validated, saved to Neon Postgres, and emailed to the team via Res
 | API | Vercel Function (`api/contact.ts`) | Node.js runtime, TypeScript, Zod (`^4.6.7`) | Handles `POST /api/contact` (validation, security checks, rate limit & persistence) |
 | Tests | Vitest | `^5.1.2` | Direct unit tests with a fake database repository |
 | Database | Neon Postgres (`@neondatabase/serverless`) | `^1.2.2`, `sin1` / `ap-southeast-1` | Stores enquiries and backs rate-limit & duplicate checks |
-| Email (planned) | Resend | Transactional email API | Notifies the Inlay team on each new enquiry |
+| Email | Resend (REST API via `fetch`) | `Idempotency-Key`, 8 s timeout, 80/day cap | Notifies the Inlay team on each new enquiry |
 | Hosting (planned) | Vercel | Preview & production deploys | Serves static site, runs API, terminates custom domain |
 
 ## Folder structure
@@ -62,16 +62,18 @@ inlay/
 ├── server/                   # Backend — internal helpers (not public URLs)
 │   ├── contact-handler.ts    # Request lifecycle, headers, env checks, error mapping and logging
 │   ├── contact-validation.ts # Zod schema, origin/content-type checks, 20 KB body reader
+│   ├── email.ts              # Resend REST sender, HTML escaping, Asia/Kolkata formatting
 │   └── enquiries-repo.ts     # Neon Postgres repository, HMAC-SHA256 IP hashing, atomic limits
 ├── tests/                    # Backend — Vitest suite
-│   └── contact.test.ts       # Tests POST /api/contact with a fake repository
+│   └── contact.test.ts       # Tests POST /api/contact with fake DB and fake email sender
 ├── db/                       # Backend — Postgres schema and SQL migrations
 │   └── migrations/
 │       └── 001_enquiries.sql # enquiries table + created_at and (ip_hash, created_at) indexes
 ├── docs/                     # Backend (planned) — extra operational/architecture notes
-├── scripts/                  # Backend — database maintenance scripts
+├── scripts/                  # Backend — database and notification scripts
 │   ├── db-migrate.ts         # Interactive migration runner (npm run db:migrate)
-│   └── db-cleanup.ts         # Interactive 12-month retention cleanup (npm run db:cleanup)
+│   ├── db-cleanup.ts         # Interactive 12-month retention cleanup (npm run db:cleanup)
+│   └── notify-retry.ts       # Interactive retry for failed/skipped emails (npm run notify:retry)
 ├── tsconfig.api.json         # Backend — TypeScript config for api/, server/, tests/, scripts/
 └── vercel.json               # Backend — pins Vercel Functions to sin1 (Singapore)
 ```
@@ -217,7 +219,7 @@ flowchart LR
 
 ## API contract: `POST /api/contact`
 
-`api/contact.ts` implements validation, origin, content-type, body-size, HMAC-SHA256 IP hashing, duplicate suppression, atomic rate limiting, and Neon Postgres persistence (email notifications coming in Phase 4). Responses use `{ "ok": true }` on success and `{ "ok": false, "error": "<short code>" }` on failure, always include `Cache-Control: no-store`, and never add CORS headers. The existing front end (`src/lib/contact.ts`) treats any `2xx` status as success and any non-`2xx` status as failure.
+`api/contact.ts` implements validation, origin, content-type, body-size, HMAC-SHA256 IP hashing, duplicate suppression, atomic rate limiting, Neon Postgres persistence, and awaited Resend notification emails. Responses use `{ "ok": true }` on success and `{ "ok": false, "error": "<short code>" }` on failure, always include `Cache-Control: no-store`, and never add CORS headers. The existing front end (`src/lib/contact.ts`) treats any `2xx` status as success and any non-`2xx` status as failure.
 
 | Field | Type | Required | Rules |
 | --- | --- | --- | --- |
@@ -227,9 +229,10 @@ flowchart LR
 | Body size | bytes | — | Max 20 KB (20,480 real UTF-8 bytes; `Content-Length` is ignored) |
 | `Origin` | header | Optional | If present, host must match the request host (`403` otherwise) |
 | Rate limit | DB check | — | Max 5 enquiries per `ip_hash` per hour (`429` with `Retry-After`) |
-| Duplicates | DB check | — | Same email (case-insensitive) + message within 10 min returns `200` without saving again |
+| Duplicates | DB check | — | Same email (case-insensitive) + message within 10 min returns `200` without saving or emailing again |
+| Email notify | Resend | — | Saves first, awaits send (8 s timeout, `Idempotency-Key: <id>`), `[TEST]` prefix outside production, max 80/day UTC (excess saved as `skipped`). Email failures mark `notify_status='failed'` and still return `200`. No auto-reply to visitors. |
 
-Implemented error codes: `method_not_allowed` (`405`, with `Allow: POST`), `forbidden_origin` (`403`), `unsupported_media_type` (`415`), `payload_too_large` (`413`), `invalid_json` / `validation_error` (`400`), `rate_limited` (`429`, with `Retry-After`), `internal_error` (`500`). Email notifications are scheduled for Phase 4.
+Implemented error codes: `method_not_allowed` (`405`, with `Allow: POST`), `forbidden_origin` (`403`), `unsupported_media_type` (`415`), `payload_too_large` (`413`), `invalid_json` / `validation_error` (`400`), `rate_limited` (`429`, with `Retry-After`), `internal_error` (`500`).
 
 ### Request
 
@@ -434,8 +437,9 @@ Without `VITE_CONTACT_ENDPOINT` set, the contact form falls back to preparing a 
 Both scripts read `DATABASE_URL` from your environment (falling back to `.env.local` if present), print only the database host (never credentials), and ask you to type `yes` interactively before modifying anything:
 
 ```bash
-npm run db:migrate   # apply pending SQL files in db/migrations/ once and record them
-npm run db:cleanup   # list enquiries older than 12 months and delete only after confirmation
+npm run db:migrate     # apply pending SQL files in db/migrations/ once and record them
+npm run db:cleanup     # list enquiries older than 12 months and delete only after confirmation
+npm run notify:retry   # list failed/skipped notifications and resend only after confirmation
 ```
 
 ## Roadmap
@@ -443,7 +447,7 @@ npm run db:cleanup   # list enquiries older than 12 months and delete only after
 - [x] **Phase 1:** Documentation (`README.md`) and safe environment template (`.env.example`)
 - [x] **Phase 2:** `POST /api/contact` Vercel Function (`api/contact.ts`, `server/`), `tsconfig.api.json`, `check:api`, request checks (`405`, `403`, `415`, `413`), Zod validation (`400`), and Vitest tests (`tests/contact.test.ts`)
 - [x] **Phase 3:** Neon Postgres migration (`db/migrations/001_enquiries.sql`), `db:migrate` & `db:cleanup` scripts, HMAC-SHA256 IP hashing, atomic rate limiting (`429`), 10-minute duplicate suppression, 5 s DB timeout, `vercel.json` (`sin1`), and fake-DB tests
-- [ ] **Phase 4:** Resend notification emails and integration tests
+- [x] **Phase 4:** Resend notification emails (`server/email.ts`), HTML escaping, `Asia/Kolkata` timestamp, `[TEST]` prefix outside production, `Idempotency-Key`, 8 s timeout, 80/day UTC cap, `notify:retry` script, and fake-email tests
 - [ ] **Phase 5:** Vercel deployment, Neon & Resend integration, custom domain setup, and pre-launch checks
 
 ## Before launch
