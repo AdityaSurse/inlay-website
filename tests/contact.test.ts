@@ -979,6 +979,9 @@ describe("POST /api/contact", () => {
       ["trailing newline in name", { ...VALID_PAYLOAD, name: "Asha\n" }],
       ["line feed in email", { ...VALID_PAYLOAD, email: "asha@example.com\n" }],
       ["CRLF header injection in email", { ...VALID_PAYLOAD, email: "asha@example.com\r\nBcc:x@y.com" }],
+      ["NUL byte in name", { ...VALID_PAYLOAD, name: "Asha\0Kulkarni" }],
+      ["NUL byte in email", { ...VALID_PAYLOAD, email: "asha\0@example.com" }],
+      ["NUL byte in message", { ...VALID_PAYLOAD, message: "Hello\0world" }],
     ])("rejects %s with 400 validation_error", async (_label, payload) => {
       const response = await handleContactRequest(makeRequest(payload), makeDeps());
       expect(response.status).toBe(400);

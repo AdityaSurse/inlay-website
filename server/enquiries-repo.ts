@@ -117,14 +117,20 @@ export function getUtcDayStartIso(nowMs: number): string {
 }
 
 export function extractClientIp(request: Request): string {
-  const forwardedFor = request.headers.get("x-forwarded-for");
-  if (forwardedFor) {
-    const first = forwardedFor.split(",", 1)[0]?.trim();
+  const vercelIp = request.headers.get("x-vercel-forwarded-for");
+  if (vercelIp) {
+    const first = vercelIp.split(",", 1)[0]?.trim();
     if (first) return first;
   }
 
   const realIp = request.headers.get("x-real-ip")?.trim();
   if (realIp) return realIp;
+
+  const forwardedFor = request.headers.get("x-forwarded-for");
+  if (forwardedFor) {
+    const first = forwardedFor.split(",", 1)[0]?.trim();
+    if (first) return first;
+  }
 
   return "unknown";
 }

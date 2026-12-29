@@ -12,7 +12,8 @@
     "test": "vitest run",
     "db:migrate": "node --env-file-if-exists=.env.local scripts/db-migrate.ts",
     "db:cleanup": "node --env-file-if-exists=.env.local scripts/db-cleanup.ts",
-    "notify:retry": "node --env-file-if-exists=.env.local scripts/notify-retry.ts"
+    "notify:retry": "node --env-file-if-exists=.env.local scripts/notify-retry.ts",
+    "smoke": "node scripts/smoke-test.ts"
   },
   "dependencies": {
     "@fontsource-variable/archivo": "^6.0.1",

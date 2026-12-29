@@ -6,12 +6,16 @@ export const EMAIL_MAX_LENGTH = 254;
 export const MESSAGE_MAX_LENGTH = 5000;
 
 const LINE_BREAK_PATTERN = /[\r\n]/;
+const NUL_BYTE_PATTERN = /\0/;
 
 export const contactPayloadSchema = z.object({
   name: z
     .string()
     .refine((value) => !LINE_BREAK_PATTERN.test(value), {
       message: "Line breaks are not allowed in name.",
+    })
+    .refine((value) => !NUL_BYTE_PATTERN.test(value), {
+      message: "Invalid characters in name.",
     })
     .trim()
     .min(1)
@@ -21,11 +25,21 @@ export const contactPayloadSchema = z.object({
     .refine((value) => !LINE_BREAK_PATTERN.test(value), {
       message: "Line breaks are not allowed in email.",
     })
+    .refine((value) => !NUL_BYTE_PATTERN.test(value), {
+      message: "Invalid characters in email.",
+    })
     .trim()
     .min(1)
     .max(EMAIL_MAX_LENGTH)
     .pipe(z.email()),
-  message: z.string().trim().min(1).max(MESSAGE_MAX_LENGTH),
+  message: z
+    .string()
+    .refine((value) => !NUL_BYTE_PATTERN.test(value), {
+      message: "Invalid characters in message.",
+    })
+    .trim()
+    .min(1)
+    .max(MESSAGE_MAX_LENGTH),
 });
 
 export type ContactPayload = z.infer<typeof contactPayloadSchema>;

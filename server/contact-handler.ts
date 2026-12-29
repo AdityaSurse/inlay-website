@@ -60,6 +60,9 @@ async function withTimeout<T>(
   timeoutMs: number,
   code: string,
 ): Promise<T> {
+  // Prevent unhandled rejection if the underlying promise fails after timeout wins.
+  promise.catch(() => undefined);
+
   let timer: ReturnType<typeof setTimeout> | undefined;
   const timeoutPromise = new Promise<never>((_resolve, reject) => {
     timer = setTimeout(() => reject(new Error(code)), timeoutMs);

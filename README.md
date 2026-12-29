@@ -4,7 +4,7 @@ Marketing and enquiry website for Inlay, a small studio based in Pune.
 The front end is finished and approved; this repository is now adding a minimal serverless backend for the contact form.
 Enquiries are validated, saved to Neon Postgres, and emailed to the team via Resend through a single Vercel Function.
 
-> **Status:** Phase 4 complete — `POST /api/contact` validates, hashes IPs, enforces rate limits/duplicates, saves enquiries to Neon Postgres, and sends awaited Resend notifications with an 80/day cap. Follow [`AGENTS.md`](./AGENTS.md) before making any changes.
+> **Status:** All backend phases (1–5) are ready for launch on **`inlay.solutions`**. Security headers are configured in `vercel.json` with CSP in Report-Only mode until live animations are verified. Follow [`docs/launch-checklist.md`](./docs/launch-checklist.md) to go live and [`AGENTS.md`](./AGENTS.md) before changing code.
 
 ## Tech stack
 
@@ -69,13 +69,15 @@ inlay/
 ├── db/                       # Backend — Postgres schema and SQL migrations
 │   └── migrations/
 │       └── 001_enquiries.sql # enquiries table + created_at and (ip_hash, created_at) indexes
-├── docs/                     # Backend (planned) — extra operational/architecture notes
-├── scripts/                  # Backend — database and notification scripts
+├── docs/                     # Backend — launch and operations documentation
+│   └── launch-checklist.md   # DNS, HTTPS, www redirect, SPF/DKIM/DMARC, tests & rollback
+├── scripts/                  # Backend — database, notification and smoke-test scripts
 │   ├── db-migrate.ts         # Interactive migration runner (npm run db:migrate)
 │   ├── db-cleanup.ts         # Interactive 12-month retention cleanup (npm run db:cleanup)
-│   └── notify-retry.ts       # Interactive retry for failed/skipped emails (npm run notify:retry)
+│   ├── notify-retry.ts       # Interactive retry for failed/skipped emails (npm run notify:retry)
+│   └── smoke-test.ts         # Non-destructive live check (npm run smoke -- https://inlay.solutions)
 ├── tsconfig.api.json         # Backend — TypeScript config for api/, server/, tests/, scripts/
-└── vercel.json               # Backend — pins Vercel Functions to sin1 (Singapore)
+└── vercel.json               # Backend — pins Functions to sin1 and sets security headers
 ```
 
 ### Useful front-end notes
@@ -437,10 +439,60 @@ Without `VITE_CONTACT_ENDPOINT` set, the contact form falls back to preparing a 
 Both scripts read `DATABASE_URL` from your environment (falling back to `.env.local` if present), print only the database host (never credentials), and ask you to type `yes` interactively before modifying anything:
 
 ```bash
-npm run db:migrate     # apply pending SQL files in db/migrations/ once and record them
-npm run db:cleanup     # list enquiries older than 12 months and delete only after confirmation
-npm run notify:retry   # list failed/skipped notifications and resend only after confirmation
+npm run db:migrate                   # apply pending SQL files in db/migrations/ once and record them
+npm run db:cleanup                   # list enquiries older than 12 months and delete only after confirmation
+npm run notify:retry                 # list failed/skipped notifications and resend only after confirmation
+npm run smoke -- https://inlay.solutions  # verify /, GET /api/contact (405) & invalid POST (400)
 ```
+
+## Viewing enquiries in Neon
+
+1. Open the **Neon Console** and select the Inlay project (Singapore `ap-southeast-1`).
+2. Open **SQL Editor** (or **Tables → `enquiries`**).
+3. Run common read-only queries:
+
+```sql
+-- Latest enquiries
+SELECT id, created_at, name, email, status, notify_status, environment
+FROM enquiries
+ORDER BY created_at DESC
+LIMIT 25;
+
+-- Enquiries needing follow-up
+SELECT id, created_at, name, email, message
+FROM enquiries
+WHERE status = 'new'
+ORDER BY created_at ASC;
+
+-- Enquiries whose email notification failed or was skipped
+SELECT id, created_at, notify_status, environment
+FROM enquiries
+WHERE notify_status IN ('failed', 'skipped')
+ORDER BY created_at ASC;
+```
+
+To update an enquiry's status (allowed values: `new`, `contacted`, `won`, `lost`, `spam`):
+
+```sql
+UPDATE enquiries SET status = 'contacted' WHERE id = '<enquiry-uuid>';
+```
+
+## How to change each setting
+
+| Setting | Where to change it | Notes |
+| --- | --- | --- |
+| Public contact email, city, status line, team bios/photos | `src/site.config.ts` *(locked)* | Confirm before editing `src/` per `AGENTS.md` |
+| Recipient inbox for enquiries | Vercel → Settings → Environment Variables (`CONTACT_TO_EMAIL`) | Redeploy to take effect |
+| Sender email address (`From`) | Vercel → Settings → Environment Variables (`CONTACT_FROM_EMAIL`) | Must be verified in Resend; redeploy after changing |
+| Resend API key | Vercel → Settings → Environment Variables (`RESEND_API_KEY`) | Rotate in Resend Dashboard, update Vercel, redeploy |
+| Database connection string | Vercel Neon integration (`DATABASE_URL`) | Re-run `npm run db:migrate` against any new database/branch |
+| IP hashing salt | Vercel → Settings → Environment Variables (`IP_HASH_SALT`) | Changing resets the current 1-hour rate-limit grouping |
+| Contact form endpoint | Vercel → Settings → Environment Variables (`VITE_CONTACT_ENDPOINT`) | Baked into front end at build time; must rebuild/redeploy |
+| Vercel Function region | `vercel.json` (`"regions"`) | Currently `["sin1"]` to match Neon Singapore (`ap-southeast-1`) |
+| Security headers & CSP | `vercel.json` (`"headers"`) | Promote `Content-Security-Policy-Report-Only` to `Content-Security-Policy` only after verifying every animation |
+| Field limits (`name`, `email`, `message`) & 20 KB body limit | `server/contact-validation.ts` | Update `tests/contact.test.ts` to match |
+| Rate limit (5/hr), duplicate window (10 min), daily email cap (80/day), DB timeout (5 s) | `server/enquiries-repo.ts` | Re-run `npm test` after changes |
+| Email timeout (8 s), subject format, HTML template | `server/email.ts` (and `scripts/notify-retry.ts`) | Keep escaping all visitor fields in HTML |
 
 ## Roadmap
 
@@ -448,11 +500,14 @@ npm run notify:retry   # list failed/skipped notifications and resend only after
 - [x] **Phase 2:** `POST /api/contact` Vercel Function (`api/contact.ts`, `server/`), `tsconfig.api.json`, `check:api`, request checks (`405`, `403`, `415`, `413`), Zod validation (`400`), and Vitest tests (`tests/contact.test.ts`)
 - [x] **Phase 3:** Neon Postgres migration (`db/migrations/001_enquiries.sql`), `db:migrate` & `db:cleanup` scripts, HMAC-SHA256 IP hashing, atomic rate limiting (`429`), 10-minute duplicate suppression, 5 s DB timeout, `vercel.json` (`sin1`), and fake-DB tests
 - [x] **Phase 4:** Resend notification emails (`server/email.ts`), HTML escaping, `Asia/Kolkata` timestamp, `[TEST]` prefix outside production, `Idempotency-Key`, 8 s timeout, 80/day UTC cap, `notify:retry` script, and fake-email tests
-- [ ] **Phase 5:** Vercel deployment, Neon & Resend integration, custom domain setup, and pre-launch checks
+- [x] **Phase 5:** Security headers + Report-Only CSP (`vercel.json`), [`docs/launch-checklist.md`](./docs/launch-checklist.md) for `inlay.solutions`, `scripts/smoke-test.ts`, backend security audit & fixes, `npm audit`, and final docs
 
 ## Before launch
 
-- Replace the contact email in `src/site.config.ts` with one on your own domain (note: `src/` is locked, so confirm before editing it)
+Follow [`docs/launch-checklist.md`](./docs/launch-checklist.md) for the complete step-by-step release process. Key reminders:
+
+- Replace the contact email in `src/site.config.ts` with one on `inlay.solutions` (note: `src/` is locked, so confirm before editing it)
 - Get everyone's OK on their photo, name and role
-- Verify your sending domain in Resend so `CONTACT_FROM_EMAIL` passes SPF/DKIM
+- Verify `inlay.solutions` in Resend (SPF, DKIM, and starter DMARC)
+- Verify zero CSP Report-Only violations across all animations before enforcing `Content-Security-Policy`
 - Pages use `#work` style links, so static hosting works without extra routing setup

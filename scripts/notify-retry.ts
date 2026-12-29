@@ -45,6 +45,10 @@ function escapeHtml(value: string): string {
     .replaceAll("'", "&#39;");
 }
 
+function stripLineBreaks(value: string): string {
+  return value.replaceAll(/[\r\n]+/g, " ").trim();
+}
+
 function formatKolkataTime(date: Date): string {
   const formatted = new Intl.DateTimeFormat("en-IN", {
     timeZone: "Asia/Kolkata",
@@ -131,7 +135,8 @@ async function sendViaResend(
   const createdAt =
     row.created_at instanceof Date ? row.created_at : new Date(row.created_at);
   const prefix = row.environment === "production" ? "" : "[TEST] ";
-  const subject = `${prefix}New enquiry from ${row.name}`;
+  const subject = `${prefix}New enquiry from ${stripLineBreaks(row.name)}`;
+  const replyTo = stripLineBreaks(row.email);
   const kolkataTime = formatKolkataTime(createdAt);
 
   const text = [
@@ -170,7 +175,7 @@ async function sendViaResend(
       body: JSON.stringify({
         from: config.from,
         to: [config.to],
-        reply_to: row.email,
+        reply_to: replyTo,
         subject,
         text,
         html,
@@ -244,6 +249,12 @@ async function main(): Promise<void> {
         );
       }
 
+      if (sentToday + result.rows.length > DAILY_NOTIFY_LIMIT) {
+        console.warn(
+          `Warning: sending all ${result.rows.length} notification(s) will exceed the ${DAILY_NOTIFY_LIMIT}/day soft limit (${sentToday + result.rows.length} total today).`,
+        );
+      }
+
       const ok = await confirm(
         `Type "yes" to resend these ${result.rows.length} notification(s): `,
       );
@@ -265,10 +276,16 @@ async function main(): Promise<void> {
           sentCount += 1;
           console.log(`Sent notification for ${row.id}`);
         } catch (error) {
-          await client.query(
-            "UPDATE enquiries SET notify_status = 'failed' WHERE id = $1::uuid",
-            [row.id],
-          );
+          try {
+            await client.query(
+              "UPDATE enquiries SET notify_status = 'failed' WHERE id = $1::uuid",
+              [row.id],
+            );
+          } catch (updateError) {
+            console.error(
+              `Could not mark ${row.id} as failed: ${formatError(updateError)}`,
+            );
+          }
           failedCount += 1;
           console.error(`Failed notification for ${row.id}: ${formatError(error)}`);
         }

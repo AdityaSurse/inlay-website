@@ -50,12 +50,17 @@ export function formatKolkataTime(date: Date): string {
   return `${formatted} IST`;
 }
 
+function stripLineBreaks(value: string): string {
+  return value.replaceAll(/[\r\n]+/g, " ").trim();
+}
+
 export function buildEnquiryEmail(
   payload: EnquiryEmailPayload,
   config: Pick<EmailConfig, "from" | "to">,
 ): EmailMessage {
   const prefix = payload.environment === "production" ? "" : "[TEST] ";
-  const subject = `${prefix}New enquiry from ${payload.name}`;
+  const subject = `${prefix}New enquiry from ${stripLineBreaks(payload.name)}`;
+  const replyTo = stripLineBreaks(payload.email);
   const kolkataTime = formatKolkataTime(payload.createdAt);
 
   const text = [
@@ -83,7 +88,7 @@ export function buildEnquiryEmail(
   return {
     from: config.from,
     to: config.to,
-    replyTo: payload.email,
+    replyTo,
     subject,
     text,
     html,
