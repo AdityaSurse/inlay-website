@@ -4,7 +4,7 @@ Marketing and enquiry website for Inlay, a small studio based in Pune.
 The front end is finished and approved; this repository is now adding a minimal serverless backend for the contact form.
 Enquiries are validated, saved to Neon Postgres, and emailed to the team via Resend through a single Vercel Function.
 
-> **Status:** Phase 2 complete — `POST /api/contact` is implemented and tested locally (no database or email yet). Follow [`AGENTS.md`](./AGENTS.md) before making any changes.
+> **Status:** Phase 3 complete — `POST /api/contact` validates, hashes IPs, enforces rate limits/duplicates, and saves enquiries to Neon Postgres (email notifications coming in Phase 4). Follow [`AGENTS.md`](./AGENTS.md) before making any changes.
 
 ## Tech stack
 
@@ -16,9 +16,9 @@ Enquiries are validated, saved to Neon Postgres, and emailed to the team via Res
 | Styling | Tailwind CSS | `^4.3.5` (`@tailwindcss/vite`) | Layout, theme tokens, responsive design |
 | Motion & icons | Framer Motion / Motion, GSAP, Lenis, Lucide React | `^15.0.3`, `^3.15.1`, `^1.3.32`, `^1.96.0` | Animations, smooth scroll, icons |
 | Runtime | Node.js | 22 or newer | Local tooling and Vercel Function runtime |
-| API | Vercel Function (`api/contact.ts`) | Node.js runtime, TypeScript, Zod (`^4.6.7`) | Handles `POST /api/contact` (validation & security checks) |
-| Tests | Vitest | `^5.1.2` | Direct unit tests for the `api/contact.ts` handler |
-| Database (planned) | Neon Postgres | Added via Vercel Marketplace | Stores enquiries and rate-limit records |
+| API | Vercel Function (`api/contact.ts`) | Node.js runtime, TypeScript, Zod (`^4.6.7`) | Handles `POST /api/contact` (validation, security checks, rate limit & persistence) |
+| Tests | Vitest | `^5.1.2` | Direct unit tests with a fake database repository |
+| Database | Neon Postgres (`@neondatabase/serverless`) | `^1.2.2`, `sin1` / `ap-southeast-1` | Stores enquiries and backs rate-limit & duplicate checks |
 | Email (planned) | Resend | Transactional email API | Notifies the Inlay team on each new enquiry |
 | Hosting (planned) | Vercel | Preview & production deploys | Serves static site, runs API, terminates custom domain |
 
@@ -60,15 +60,20 @@ inlay/
 ├── api/                      # Backend — public Vercel Function(s)
 │   └── contact.ts            # Web Standard POST /api/contact entry point
 ├── server/                   # Backend — internal helpers (not public URLs)
-│   ├── contact-handler.ts    # Request lifecycle, headers, error mapping and logging
-│   └── contact-validation.ts # Zod schema, origin/content-type checks, 20 KB body reader
+│   ├── contact-handler.ts    # Request lifecycle, headers, env checks, error mapping and logging
+│   ├── contact-validation.ts # Zod schema, origin/content-type checks, 20 KB body reader
+│   └── enquiries-repo.ts     # Neon Postgres repository, HMAC-SHA256 IP hashing, atomic limits
 ├── tests/                    # Backend — Vitest suite
-│   └── contact.test.ts       # Tests POST /api/contact directly with Request objects
-├── db/                       # Backend (planned) — Postgres schema and SQL migrations
+│   └── contact.test.ts       # Tests POST /api/contact with a fake repository
+├── db/                       # Backend — Postgres schema and SQL migrations
+│   └── migrations/
+│       └── 001_enquiries.sql # enquiries table + created_at and (ip_hash, created_at) indexes
 ├── docs/                     # Backend (planned) — extra operational/architecture notes
-├── scripts/                  # Backend (planned) — setup, migration or smoke-test scripts
+├── scripts/                  # Backend — database maintenance scripts
+│   ├── db-migrate.ts         # Interactive migration runner (npm run db:migrate)
+│   └── db-cleanup.ts         # Interactive 12-month retention cleanup (npm run db:cleanup)
 ├── tsconfig.api.json         # Backend — TypeScript config for api/, server/, tests/, scripts/
-└── vercel.json               # Backend (planned) — Vercel routing and function configuration
+└── vercel.json               # Backend — pins Vercel Functions to sin1 (Singapore)
 ```
 
 ### Useful front-end notes
@@ -212,7 +217,7 @@ flowchart LR
 
 ## API contract: `POST /api/contact`
 
-`api/contact.ts` implements validation, origin, content-type, and body-size checks now (no database or email yet). Responses use `{ "ok": true }` on success and `{ "ok": false, "error": "<short code>" }` on failure, always include `Cache-Control: no-store`, and never add CORS headers. The existing front end (`src/lib/contact.ts`) treats any `2xx` status as success and any non-`2xx` status as failure.
+`api/contact.ts` implements validation, origin, content-type, body-size, HMAC-SHA256 IP hashing, duplicate suppression, atomic rate limiting, and Neon Postgres persistence (email notifications coming in Phase 4). Responses use `{ "ok": true }` on success and `{ "ok": false, "error": "<short code>" }` on failure, always include `Cache-Control: no-store`, and never add CORS headers. The existing front end (`src/lib/contact.ts`) treats any `2xx` status as success and any non-`2xx` status as failure.
 
 | Field | Type | Required | Rules |
 | --- | --- | --- | --- |
@@ -221,8 +226,10 @@ flowchart LR
 | `message` | `string` | Yes | Trimmed, 1 to 5000 chars (line breaks allowed) |
 | Body size | bytes | — | Max 20 KB (20,480 real UTF-8 bytes; `Content-Length` is ignored) |
 | `Origin` | header | Optional | If present, host must match the request host (`403` otherwise) |
+| Rate limit | DB check | — | Max 5 enquiries per `ip_hash` per hour (`429` with `Retry-After`) |
+| Duplicates | DB check | — | Same email (case-insensitive) + message within 10 min returns `200` without saving again |
 
-Implemented error codes: `method_not_allowed` (`405`, with `Allow: POST`), `forbidden_origin` (`403`), `unsupported_media_type` (`415`), `payload_too_large` (`413`), `invalid_json` / `validation_error` (`400`), `internal_error` (`500`). Rate limiting (`429`), database storage, and email notifications are scheduled for Phases 3–4.
+Implemented error codes: `method_not_allowed` (`405`, with `Allow: POST`), `forbidden_origin` (`403`), `unsupported_media_type` (`415`), `payload_too_large` (`413`), `invalid_json` / `validation_error` (`400`), `rate_limited` (`429`, with `Retry-After`), `internal_error` (`500`). Email notifications are scheduled for Phase 4.
 
 ### Request
 
@@ -422,11 +429,20 @@ Without `VITE_CONTACT_ENDPOINT` set, the contact form falls back to preparing a 
 
 *(Backend files do not exist yet, so `vercel dev` will only serve the API once `api/contact.ts` is implemented.)*
 
+### Database commands
+
+Both scripts read `DATABASE_URL` from your environment (falling back to `.env.local` if present), print only the database host (never credentials), and ask you to type `yes` interactively before modifying anything:
+
+```bash
+npm run db:migrate   # apply pending SQL files in db/migrations/ once and record them
+npm run db:cleanup   # list enquiries older than 12 months and delete only after confirmation
+```
+
 ## Roadmap
 
 - [x] **Phase 1:** Documentation (`README.md`) and safe environment template (`.env.example`)
 - [x] **Phase 2:** `POST /api/contact` Vercel Function (`api/contact.ts`, `server/`), `tsconfig.api.json`, `check:api`, request checks (`405`, `403`, `415`, `413`), Zod validation (`400`), and Vitest tests (`tests/contact.test.ts`)
-- [ ] **Phase 3:** Database schema and migrations (`db/`), spam check, hashed-IP rate limiting (`429`), and Neon Postgres persistence
+- [x] **Phase 3:** Neon Postgres migration (`db/migrations/001_enquiries.sql`), `db:migrate` & `db:cleanup` scripts, HMAC-SHA256 IP hashing, atomic rate limiting (`429`), 10-minute duplicate suppression, 5 s DB timeout, `vercel.json` (`sin1`), and fake-DB tests
 - [ ] **Phase 4:** Resend notification emails and integration tests
 - [ ] **Phase 5:** Vercel deployment, Neon & Resend integration, custom domain setup, and pre-launch checks
 

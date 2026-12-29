@@ -9,10 +9,13 @@
     "build:single": "vite build --mode single",
     "preview": "vite preview",
     "check:api": "tsc -p tsconfig.api.json --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "db:migrate": "node --env-file-if-exists=.env.local scripts/db-migrate.ts",
+    "db:cleanup": "node --env-file-if-exists=.env.local scripts/db-cleanup.ts"
   },
   "dependencies": {
     "@fontsource-variable/archivo": "^6.0.1",
+    "@neondatabase/serverless": "^1.2.2",
     "@radix-ui/react-slot": "^1.5.6",
     "clsx": "^2.1.1",
     "framer-motion": "^15.0.3",
