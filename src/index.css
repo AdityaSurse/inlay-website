@@ -1,0 +1,70 @@
+@import "tailwindcss";
+@import "@fontsource-variable/archivo/wdth.css";
+
+/* The palette is the logo: black, white, and the greys between them. */
+:root, .on-black {
+  --background: #000; --foreground: #fff; --card: #141414; --card-foreground: #fff;
+  --primary: #fff; --primary-foreground: #000; --muted: #1f1f1f; --muted-foreground: #b4b4b4;
+  --border: #3d3d3d; --ring: #fff; --chart-2: #fff; --chart-4: #b4b4b4; --destructive: #fff;
+}
+.on-white {
+  --background: #fff; --foreground: #000; --card: #fff; --card-foreground: #000;
+  --primary: #000; --primary-foreground: #fff; --muted: #ededed; --muted-foreground: #525252;
+  --border: #c4c4c4; --ring: #000; --chart-2: #000; --chart-4: #525252; --destructive: #000;
+}
+@theme inline {
+  --color-background: var(--background); --color-foreground: var(--foreground);
+  --color-card: var(--card); --color-card-foreground: var(--card-foreground);
+  --color-primary: var(--primary); --color-primary-foreground: var(--primary-foreground);
+  --color-muted: var(--muted); --color-muted-foreground: var(--muted-foreground);
+  --color-border: var(--border); --color-ring: var(--ring);
+  --color-chart-2: var(--chart-2); --color-chart-4: var(--chart-4); --color-destructive: var(--destructive);
+  --font-sans: "Archivo Variable", "Archivo", "Arial", sans-serif;
+}
+html { color-scheme: dark; background: #000; }
+html.lenis, html.lenis body { height: auto; }
+body { margin: 0; background: #000; color: #fff; font-family: var(--font-sans); font-size: 17px; line-height: 1.5; overflow-x: clip; -webkit-font-smoothing: antialiased; }
+::selection { background: #808080; color: #fff; }
+:focus-visible { outline: 3px solid var(--ring); outline-offset: 3px; }
+.on-white { color-scheme: light; }
+
+@layer components {
+  .gutter { padding-inline: max(16px, 3.2vw); }
+  .display { font-weight: 850; font-stretch: 118%; line-height: 0.98; letter-spacing: -0.035em; text-wrap: balance; }
+  .d-xl { font-size: clamp(2.5rem, 7.6vw, 8.5rem); }
+  .d-lg { font-size: clamp(2.1rem, 5.2vw, 5.5rem); }
+  .d-md { font-size: clamp(1.75rem, 3.2vw, 3.25rem); }
+  .lead { font-size: clamp(1.1rem, 1.5vw, 1.45rem); line-height: 1.42; max-width: 36em; }
+
+  .hero-type { display: grid; grid-template-columns: auto auto; column-gap: 0.18em; row-gap: 0.02em; align-items: center;
+    font-weight: 880; font-stretch: 122%; font-size: min(14.4vw, 34svh); line-height: 0.95; letter-spacing: -0.045em; white-space: nowrap; }
+  .hero-type > :first-child { grid-column: 1 / -1; }
+  .hero-slot { width: 0.84em; height: 0.84em; justify-self: end; translate: 0 0.04em; }
+
+  .nav-type { font-weight: 860; font-stretch: 120%; font-size: min(15vw, 15svh); letter-spacing: -0.045em; line-height: 1.04; }
+  [data-slot="contact-form-card"] { background: #000; color: #fff; padding: clamp(84px, 9vw, 130px) clamp(20px, 4vw, 60px) clamp(28px, 4vw, 60px); border-radius: 0 clamp(90px, 15vw, 220px) 0 0;
+    --card: #000; --card-foreground: #fff; --background: #000; --foreground: #fff; --ring: #fff; --destructive: #fff; color-scheme: dark; }
+  .team-name { font-weight: 850; font-stretch: 112%; font-size: clamp(2.1rem, 6.2vw, 6.6rem); line-height: 1.08; letter-spacing: -0.04em; white-space: nowrap; }
+  .marquee-type { font-weight: 880; font-stretch: 125%; font-size: clamp(3.2rem, 10vw, 10.5rem); line-height: 1.1; letter-spacing: -0.045em; }
+
+  .btn { display: inline-flex; align-items: center; justify-content: center; gap: 0.6em; min-height: 54px; padding: 0 1.7em; font-weight: 700; font-size: 1.05rem; cursor: pointer; border: 2px solid var(--foreground); border-radius: 0 0 0 27px; transition: background-color .25s, color .25s, border-radius .35s; }
+  .btn:hover { border-radius: 0 27px 0 0; }
+  .btn-solid { background: var(--foreground); color: var(--background); }
+  .btn-solid:hover, .btn-line { background: transparent; color: var(--foreground); }
+  .btn-line:hover { background: var(--foreground); color: var(--background); }
+  .link { text-decoration: underline; text-underline-offset: 0.2em; text-decoration-thickness: 2px; }
+  .field { width: 100%; min-width: 0; border: 2px solid var(--foreground); background: var(--background); color: var(--foreground); padding-inline: 14px; font-size: 1.05rem; border-radius: 0; }
+  .chip { min-height: 46px; padding: 0.5em 1.05em; border: 2px solid var(--foreground); font-weight: 650; text-align: left; cursor: pointer; transition: background-color .2s, color .2s; }
+  .chip:hover, .chip[aria-pressed="true"] { background: var(--foreground); color: var(--background); }
+
+  /* Any box wearing the logo's cut: a quarter-round piece in the top right, one thin gap, then the body. */
+  .cut-frame { container-type: inline-size; }
+  .cut { --r: 29cqw; --g: 2.4cqw; -webkit-mask: radial-gradient(circle at 100% 0, #000 var(--r), #0000 calc(var(--r) + .4px) calc(var(--r) + var(--g)), #000 calc(var(--r) + var(--g) + .4px)); mask: radial-gradient(circle at 100% 0, #000 var(--r), #0000 calc(var(--r) + .4px) calc(var(--r) + var(--g)), #000 calc(var(--r) + var(--g) + .4px)); }
+  .swipe-row { scroll-snap-type: x proximity; scrollbar-width: thin; }
+  .swipe-row .panel { scroll-snap-align: start; }
+}
+@keyframes slot-in { 0%, 12% { transform: translate(34%, -34%); } 32%, 84% { transform: none; } 100% { transform: translate(34%, -34%); } }
+@keyframes paid { 0%, 40% { opacity: 1; } 48%, 94% { opacity: 0; } 100% { opacity: 1; } }
+@keyframes paid-on { 0%, 40% { opacity: 0; } 48%, 94% { opacity: 1; } 100% { opacity: 0; } }
+@keyframes pop { from { opacity: 0; transform: translateY(14px); } }
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
