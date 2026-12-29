@@ -5,7 +5,7 @@ import tailwindcss from "@tailwindcss/vite";
 import { viteSingleFile } from "vite-plugin-singlefile";
 
 export default defineConfig(({ mode }) => ({
-  base: "./",
+  base: "/",
   plugins: [react(), tailwindcss(), ...(mode === "single" ? [viteSingleFile()] : [])],
   resolve: { alias: { "@": path.resolve(import.meta.dirname, "src") } },
   build: { outDir: mode === "single" ? "dist-single" : "dist" },
