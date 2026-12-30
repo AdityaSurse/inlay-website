@@ -96,6 +96,18 @@ export function buildEnquiryEmail(
   };
 }
 
+export class ResendApiError extends Error {
+  readonly status: number;
+  readonly errorName?: string;
+
+  constructor(status: number, message: string, errorName?: string) {
+    super(message);
+    this.name = "ResendApiError";
+    this.status = status;
+    this.errorName = errorName;
+  }
+}
+
 export function createResendEmailSender(apiKey: string): EmailSender {
   return {
     async send(message: EmailMessage, timeoutMs: number): Promise<void> {
@@ -121,8 +133,41 @@ export function createResendEmailSender(apiKey: string): EmailSender {
           signal: controller.signal,
         });
 
-        if (!response.ok) {
-          throw new Error(`resend_http_${response.status}`);
+        let payload: unknown = null;
+        try {
+          payload = await response.json();
+        } catch {
+          payload = null;
+        }
+
+        const errorObj =
+          typeof payload === "object" &&
+          payload !== null &&
+          "error" in payload &&
+          typeof (payload as { error?: unknown }).error === "object" &&
+          (payload as { error?: unknown }).error !== null
+            ? ((payload as { error: Record<string, unknown> }).error)
+            : null;
+
+        if (!response.ok || errorObj) {
+          const record =
+            errorObj ??
+            (typeof payload === "object" && payload !== null
+              ? (payload as Record<string, unknown>)
+              : null);
+          const errorName =
+            typeof record?.name === "string" && record.name.trim()
+              ? record.name.trim()
+              : undefined;
+          const errorMessage =
+            typeof record?.message === "string" && record.message.trim()
+              ? record.message.trim()
+              : `resend_http_${response.status}`;
+          throw new ResendApiError(
+            response.status,
+            `resend_http_${response.status}${errorName ? ` (${errorName})` : ""}: ${errorMessage}`,
+            errorName,
+          );
         }
       } finally {
         clearTimeout(timer);

@@ -75,11 +75,46 @@ async function withTimeout<T>(
   }
 }
 
+function formatSafeError(
+  error: unknown,
+  redactions: Array<string | undefined>,
+): { code?: string; message: string } {
+  let code: string | undefined;
+  let message = "unknown_error";
+
+  if (typeof error === "object" && error !== null) {
+    const record = error as { code?: unknown; message?: unknown; name?: unknown };
+    if (typeof record.code === "string" && record.code.trim()) {
+      code = record.code.trim();
+    }
+    if (typeof record.message === "string" && record.message.trim()) {
+      message = record.message.trim();
+    } else if (typeof record.name === "string" && record.name.trim()) {
+      message = record.name.trim();
+    }
+  } else if (typeof error === "string" && error.trim()) {
+    message = error.trim();
+  }
+
+  for (const secret of redactions) {
+    if (!secret) continue;
+    message = message.replaceAll(secret, "[REDACTED]");
+  }
+
+  if (message.length > 300) {
+    message = `${message.slice(0, 300)}...`;
+  }
+
+  return code ? { code, message } : { message };
+}
+
 async function safelyUpdateNotifyStatus(
   repository: EnquiryRepository,
   id: string,
   notifyStatus: "sent" | "failed",
   dbTimeoutMs: number,
+  requestId: string,
+  redactions: Array<string | undefined>,
 ): Promise<void> {
   try {
     await withTimeout(
@@ -87,8 +122,11 @@ async function safelyUpdateNotifyStatus(
       dbTimeoutMs,
       "db_timeout",
     );
-  } catch {
-    // Enquiry is already saved; never fail the visitor's response here.
+  } catch (error) {
+    const safe = formatSafeError(error, redactions);
+    console.error(
+      JSON.stringify({ requestId, stage: "notify_status_update", ...safe }),
+    );
   }
 }
 
@@ -102,6 +140,13 @@ export async function handleContactRequest(
   const now = deps.now ?? Date.now;
   const dbTimeoutMs = deps.dbTimeoutMs ?? DB_TIMEOUT_MS;
   const emailTimeoutMs = deps.emailTimeoutMs ?? EMAIL_TIMEOUT_MS;
+  const redactions: Array<string | undefined> = [
+    env.DATABASE_URL?.trim(),
+    env.IP_HASH_SALT?.trim(),
+    env.RESEND_API_KEY?.trim(),
+    env.CONTACT_FROM_EMAIL?.trim(),
+    env.CONTACT_TO_EMAIL?.trim(),
+  ];
   let status = 500;
 
   try {
@@ -148,6 +193,12 @@ export async function handleContactRequest(
       return jsonResponse(status, { ok: false, error: "validation_error" });
     }
 
+    redactions.push(
+      validation.data.name,
+      validation.data.email,
+      validation.data.message,
+    );
+
     const databaseUrl = env.DATABASE_URL?.trim();
     if (!databaseUrl) {
       console.error(JSON.stringify({ requestId, missingEnv: "DATABASE_URL" }));
@@ -162,9 +213,13 @@ export async function handleContactRequest(
       return jsonResponse(status, { ok: false, error: "internal_error" });
     }
 
+    const clientIp = extractClientIp(request);
+    if (clientIp !== "unknown") {
+      redactions.push(clientIp);
+    }
     const repository =
       deps.repository ?? createNeonEnquiryRepository(databaseUrl, dbTimeoutMs);
-    const ipHash = hashIp(extractClientIp(request), ipHashSalt);
+    const ipHash = hashIp(clientIp, ipHashSalt);
     const environment = getDeploymentEnvironment(env.VERCEL_ENV);
 
     const saveResult = await withTimeout(
@@ -203,7 +258,14 @@ export async function handleContactRequest(
             ? "CONTACT_FROM_EMAIL"
             : "CONTACT_TO_EMAIL";
         console.error(JSON.stringify({ requestId, missingEnv: missingEmailEnv }));
-        await safelyUpdateNotifyStatus(repository, saveResult.id, "failed", dbTimeoutMs);
+        await safelyUpdateNotifyStatus(
+          repository,
+          saveResult.id,
+          "failed",
+          dbTimeoutMs,
+          requestId,
+          redactions,
+        );
       } else {
         const emailSender = deps.emailSender ?? createResendEmailSender(resendApiKey);
         const message = buildEnquiryEmail(
@@ -226,8 +288,12 @@ export async function handleContactRequest(
             "email_timeout",
           );
           sent = true;
-        } catch {
+        } catch (error) {
           sent = false;
+          const safe = formatSafeError(error, redactions);
+          console.error(
+            JSON.stringify({ requestId, stage: "email_notify", ...safe }),
+          );
         }
 
         await safelyUpdateNotifyStatus(
@@ -235,14 +301,20 @@ export async function handleContactRequest(
           saveResult.id,
           sent ? "sent" : "failed",
           dbTimeoutMs,
+          requestId,
+          redactions,
         );
       }
     }
 
     status = 200;
     return jsonResponse(status, { ok: true });
-  } catch {
+  } catch (error) {
     status = 500;
+    const safe = formatSafeError(error, redactions);
+    console.error(
+      JSON.stringify({ requestId, stage: "db_or_internal", ...safe }),
+    );
     return jsonResponse(status, { ok: false, error: "internal_error" });
   } finally {
     const durationMs = Math.round((performance.now() - startedAt) * 100) / 100;

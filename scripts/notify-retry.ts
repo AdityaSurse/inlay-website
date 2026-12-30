@@ -183,8 +183,34 @@ async function sendViaResend(
       signal: controller.signal,
     });
 
-    if (!response.ok) {
-      throw new Error(`resend_http_${response.status}`);
+    let payload: unknown = null;
+    try {
+      payload = await response.json();
+    } catch {
+      payload = null;
+    }
+    const errorObj =
+      typeof payload === "object" &&
+      payload !== null &&
+      "error" in payload &&
+      typeof (payload as { error?: unknown }).error === "object" &&
+      (payload as { error?: unknown }).error !== null
+        ? (payload as { error: Record<string, unknown> }).error
+        : null;
+    if (!response.ok || errorObj) {
+      const record =
+        errorObj ??
+        (typeof payload === "object" && payload !== null
+          ? (payload as Record<string, unknown>)
+          : null);
+      const name = typeof record?.name === "string" ? record.name.trim() : "";
+      const message =
+        typeof record?.message === "string" && record.message.trim()
+          ? record.message.trim()
+          : `resend_http_${response.status}`;
+      throw new Error(
+        `resend_http_${response.status}${name ? ` (${name})` : ""}: ${message}`,
+      );
     }
   } finally {
     clearTimeout(timer);

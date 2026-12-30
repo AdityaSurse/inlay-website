@@ -1,4 +1,4 @@
-import { createHmac, randomUUID } from "node:crypto";
+import { createHash, createHmac, randomUUID } from "node:crypto";
 import { neon } from "@neondatabase/serverless";
 
 export const RATE_LIMIT_MAX = 5;
@@ -139,6 +139,18 @@ export function hashIp(ip: string, salt: string): string {
   return createHmac("sha256", salt).update(ip).digest("hex");
 }
 
+/**
+ * Produces a collision-free, ASCII-hex advisory lock key without NUL bytes.
+ * PostgreSQL text parameters reject U+0000 (SQLSTATE 22021).
+ */
+export function buildDedupeKey(email: string, message: string): string {
+  return createHash("sha256")
+    .update(email.toLowerCase())
+    .update("\0")
+    .update(message)
+    .digest("hex");
+}
+
 export function getDeploymentEnvironment(
   vercelEnv: string | undefined,
 ): DeploymentEnvironment {
@@ -170,7 +182,7 @@ export function createNeonEnquiryRepository(
       const duplicateCutoffIso = new Date(nowMs - DUPLICATE_WINDOW_MS).toISOString();
       const rateWindowCutoffIso = new Date(nowMs - RATE_LIMIT_WINDOW_MS).toISOString();
       const utcDayStartIso = getUtcDayStartIso(nowMs);
-      const dedupeKey = `${input.email.toLowerCase()}\0${input.message}`;
+      const dedupeKey = buildDedupeKey(input.email, input.message);
       const dailyLockKey = `daily_notify:${utcDayStartIso.slice(0, 10)}`;
 
       const controller = new AbortController();

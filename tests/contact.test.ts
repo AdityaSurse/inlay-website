@@ -11,12 +11,18 @@ import {
   MESSAGE_MAX_LENGTH,
   NAME_MAX_LENGTH,
 } from "../server/contact-validation.js";
-import type { EmailMessage, EmailSender } from "../server/email.js";
+import {
+  ResendApiError,
+  createResendEmailSender,
+  type EmailMessage,
+  type EmailSender,
+} from "../server/email.js";
 import {
   DAILY_NOTIFY_LIMIT,
   DUPLICATE_WINDOW_MS,
   RATE_LIMIT_MAX,
   RATE_LIMIT_WINDOW_MS,
+  buildDedupeKey,
   computeRetryAfterSeconds,
   getUtcDayStartIso,
   hashIp,
@@ -1008,6 +1014,119 @@ describe("POST /api/contact", () => {
       expect(JSON.parse(text)).toEqual({ ok: false, error: "internal_error" });
       expect(text).not.toContain("secret");
       expect(text).not.toContain("stack");
+    });
+  });
+
+  describe("regression tests: dedupeKey NUL byte & error observability", () => {
+    it("buildDedupeKey returns safe ASCII hex with no NUL bytes (avoids Postgres 22021)", () => {
+      const key = buildDedupeKey("Delivered@Resend.Dev", "Testing the contact form");
+      expect(key).not.toContain("\0");
+      expect(key).toMatch(/^[0-9a-f]{64}$/);
+      expect(buildDedupeKey("delivered@resend.dev", "Testing the contact form")).toBe(key);
+      expect(buildDedupeKey("a@b.c", "d")).not.toBe(buildDedupeKey("a@b.", "cd"));
+    });
+
+    it("logs email_notify errors clearly without leaking visitor details or secrets", async () => {
+      const failingEmail = new FakeEmailSender({
+        failWith: new ResendApiError(
+          403,
+          `resend_http_403 (validation_error): domain not verified for ${VALID_PAYLOAD.email} ${TEST_RESEND_KEY}`,
+          "validation_error",
+        ),
+      });
+
+      const response = await handleContactRequest(
+        makeRequest(VALID_PAYLOAD),
+        makeDeps({ emailSender: failingEmail }),
+      );
+      expect(response.status).toBe(200);
+      expect(await response.json()).toEqual({ ok: true });
+      expect(fakeDb.rows).toHaveLength(1);
+      expect(fakeDb.rows[0]?.notifyStatus).toBe("failed");
+
+      expect(errorSpy).toHaveBeenCalledTimes(1);
+      const logged = String(errorSpy.mock.calls[0]?.[0]);
+      const entry = JSON.parse(logged) as Record<string, unknown>;
+      expect(entry.stage).toBe("email_notify");
+      expect(String(entry.message)).toContain("resend_http_403");
+      expect(String(entry.message)).toContain("domain not verified");
+      expect(logged).not.toContain(VALID_PAYLOAD.email);
+      expect(logged).not.toContain(VALID_PAYLOAD.name);
+      expect(logged).not.toContain(VALID_PAYLOAD.message);
+      expect(logged).not.toContain(TEST_RESEND_KEY);
+    });
+
+    it("logs db_or_internal error code clearly on 500 without leaking secrets or PII", async () => {
+      const pgError = Object.assign(
+        new Error(`invalid byte sequence for encoding "UTF8": 0x00 (${TEST_DB_URL})`),
+        { code: "22021" },
+      );
+      const failingRepo = new FakeEnquiryRepository({ failWith: pgError });
+
+      const response = await handleContactRequest(
+        makeRequest(VALID_PAYLOAD),
+        makeDeps({ repository: failingRepo }),
+      );
+      expect(response.status).toBe(500);
+      expect(await response.json()).toEqual({ ok: false, error: "internal_error" });
+
+      expect(errorSpy).toHaveBeenCalledTimes(1);
+      const logged = String(errorSpy.mock.calls[0]?.[0]);
+      const entry = JSON.parse(logged) as Record<string, unknown>;
+      expect(entry.stage).toBe("db_or_internal");
+      expect(entry.code).toBe("22021");
+      expect(String(entry.message)).toContain("0x00");
+      expect(logged).not.toContain(TEST_DB_URL);
+      expect(logged).not.toContain(VALID_PAYLOAD.email);
+    });
+
+    it("createResendEmailSender surfaces HTTP error details and 200 error payloads", async () => {
+      const fetchSpy = vi
+        .spyOn(globalThis, "fetch")
+        .mockResolvedValueOnce(
+          new Response(
+            JSON.stringify({
+              statusCode: 403,
+              name: "validation_error",
+              message: "The inlay.solutions domain is not verified.",
+            }),
+            { status: 403, headers: { "Content-Type": "application/json" } },
+          ),
+        )
+        .mockResolvedValueOnce(
+          new Response(
+            JSON.stringify({
+              data: null,
+              error: {
+                name: "rate_limit_exceeded",
+                message: "Too many requests",
+              },
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          ),
+        );
+
+      try {
+        const sender = createResendEmailSender(TEST_RESEND_KEY);
+        const msg: EmailMessage = {
+          from: TEST_FROM,
+          to: TEST_TO,
+          replyTo: VALID_PAYLOAD.email,
+          subject: "New enquiry from Inlay Test",
+          text: "Hello",
+          html: "<p>Hello</p>",
+          idempotencyKey: randomUUID(),
+        };
+
+        await expect(sender.send(msg, 5_000)).rejects.toThrow(
+          "resend_http_403 (validation_error): The inlay.solutions domain is not verified.",
+        );
+        await expect(sender.send(msg, 5_000)).rejects.toThrow(
+          "resend_http_200 (rate_limit_exceeded): Too many requests",
+        );
+      } finally {
+        fetchSpy.mockRestore();
+      }
     });
   });
 });
