@@ -120,7 +120,7 @@ export function EventCard({
 
       {/* Actions */}
       <div className="flex shrink-0 flex-wrap items-center gap-2 sm:justify-end">
-        {event.meetLink ? (
+        {event.meetLink && event.meetLink.startsWith("https://") ? (
           <a
             href={event.meetLink}
             target="_blank"

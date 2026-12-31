@@ -149,6 +149,54 @@ async function main(): Promise<void> {
     );
   }
 
+  // 4. /admin loads with noindex and security headers
+  try {
+    const adminRes = await fetchWithTimeout(`${baseUrl}/admin`, { redirect: "follow" });
+    const contentType = adminRes.headers.get("content-type") ?? "";
+    const robots = adminRes.headers.get("x-robots-tag") ?? "";
+    const frame = adminRes.headers.get("x-frame-options") ?? "";
+    const csp = adminRes.headers.get("content-security-policy") ?? "";
+    const body = await adminRes.text();
+    const ok =
+      adminRes.status === 200 &&
+      contentType.toLowerCase().includes("text/html") &&
+      body.includes('id="root"') &&
+      body.toLowerCase().includes("noindex");
+    report(
+      ok,
+      "/admin loads with noindex",
+      `status=${adminRes.status}, x-robots-tag=${robots || "missing"}, x-frame-options=${frame || "missing"}, csp=${csp ? "enforced" : "missing"}`,
+    );
+  } catch (error) {
+    report(
+      false,
+      "/admin loads with noindex",
+      error instanceof Error ? error.message : String(error),
+    );
+  }
+
+  // 5. /api/admin/me returns 401 without a session cookie
+  try {
+    const meRes = await fetchWithTimeout(`${baseUrl}/api/admin/me`, { method: "GET" });
+    const cacheControl = meRes.headers.get("cache-control");
+    const robots = meRes.headers.get("x-robots-tag") ?? "";
+    const ok =
+      meRes.status === 401 &&
+      cacheControl === "no-store" &&
+      robots.toLowerCase().includes("noindex");
+    report(
+      ok,
+      "GET /api/admin/me returns 401 without login",
+      `status=${meRes.status}, cache-control=${cacheControl ?? "missing"}, x-robots-tag=${robots || "missing"}`,
+    );
+  } catch (error) {
+    report(
+      false,
+      "GET /api/admin/me returns 401 without login",
+      error instanceof Error ? error.message : String(error),
+    );
+  }
+
   console.log("");
   if (failures > 0) {
     console.error(`Smoke test failed with ${failures} failing check(s).`);

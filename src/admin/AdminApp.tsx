@@ -99,14 +99,25 @@ export default function AdminApp() {
     }
   }, []);
 
+  const clearPrivateState = useCallback(() => {
+    setPasswordOpen(false);
+    setSearchQuery("");
+    setBanner(null);
+    setUndoItem(null);
+    setIntent(null);
+    setTeamUsers([]);
+    setClients([]);
+    setProjects([]);
+    setNewEnquiriesCount(0);
+    setUser(null);
+  }, []);
+
   const handleSessionExpired = useCallback(() => {
     setPendingRoute(route);
-    setPasswordOpen(false);
-    setUser(null);
-    setUndoItem(null);
+    clearPrivateState();
     setSessionMessage("Your session ended. Log in again to continue.");
     setAuthStatus("signed_out");
-  }, [route]);
+  }, [route, clearPrivateState]);
 
   const refreshLookups = useCallback(async () => {
     const [uRes, cRes, pRes, eRes] = await Promise.all([
@@ -306,14 +317,10 @@ export default function AdminApp() {
 
   const handleLogout = useCallback(async () => {
     await logoutRequest();
-    setPasswordOpen(false);
-    setSearchQuery("");
-    setBanner(null);
-    setUndoItem(null);
-    setUser(null);
+    clearPrivateState();
     setSessionMessage(null);
     setAuthStatus("signed_out");
-  }, []);
+  }, [clearPrivateState]);
 
   const handlePrimaryAction = useCallback(
     (activeRoute: AdminRoute) => {

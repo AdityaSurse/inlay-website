@@ -569,7 +569,7 @@ export default function MeetingsScreen() {
                     : "—"}
                 </dd>
               </div>
-              {selected.meet_link ? (
+              {selected.meet_link && selected.meet_link.startsWith("https://") ? (
                 <div className="sm:col-span-2">
                   <dt className="text-xs font-bold uppercase tracking-[0.06em] text-muted-foreground">
                     Meet link

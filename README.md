@@ -520,7 +520,7 @@ Private internal dashboard for the four Inlay co-founders, served at `/admin` on
 It lives inside this same repository, builds as a second Vite HTML entry (`admin/index.html`), and deploys on the same Vercel project with the same Neon Postgres database.
 No new domain, no new repository, and no new Vercel project.
 
-> **Status:** Phase 8 complete — production website enquiries (`environment = 'production'`) appear on Home (**New from the website**) with a count badge beside Clients, atomic convert-to-client (locked with `enquiry_id`), duplicate-email note append, spam/handled actions, and strict plain-text rendering. `api/contact.ts` is untouched.
+> **Status:** All 9 admin dashboard phases are complete and ready for launch. See [`docs/admin-guide.md`](./docs/admin-guide.md) for operations, exports, backups, and rollbacks.
 
 ### Not in version 1
 
@@ -962,4 +962,4 @@ Every route below returns JSON with `Cache-Control: no-store`, sets no CORS head
 - [x] **Phase 6:** API — dashboard routes (`users`, `home`, `money/summary`, `search`, `clients`, `projects`, `tasks`, `meetings`, `payments`) inside `api/admin.ts` with `.strict()` Zod checks, `409` optimistic locking, archive/restore, IST date rules, `src/admin/api.ts`, and fake-DB tests
 - [x] **Phase 7:** Screens — wired Home, Clients, Projects, Tasks, Meetings, and Money to `/api/admin/*` with lazy screen chunks, side-panel forms, `409` conflict comparison, 8 s archive Undo, `/` global search, tab-return refresh, and no sample data in production builds
 - [x] **Phase 8:** Website enquiries — read production `enquiries` via protected `/api/admin/enquiries*` routes, Home inbox box, Clients count badge, atomic convert-to-client (`enquiry_id`), duplicate-email append, spam/handled actions, plain-text-only rendering, and fake-DB tests (`api/contact.ts` untouched)
-- [ ] **Phase 9:** Security and launch — `noindex`, security review, tests, live smoke check, and go-live on `inlay.solutions/admin`
+- [x] **Phase 9:** Security and launch — full security review + fixes, automatic 401 route-manifest test, `dist/` secret/email scan, enforced `/admin` CSP + `noindex`, `Inlay Team` web manifest, extended smoke test, `npm run admin:export` (CSV formula-safe), [`docs/admin-guide.md`](./docs/admin-guide.md), and `npm audit`
