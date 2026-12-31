@@ -7,3 +7,4 @@ dist-single
 .env*.local
 .env*
 exports/
+founders.local.json
