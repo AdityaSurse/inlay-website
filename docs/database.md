@@ -18,5 +18,6 @@ Migration files live in `db/migrations/` and are applied once in order with `npm
 - `dashboard.tasks` — Stores Kanban tasks (`todo`, `doing`, `done`), priorities, due dates, positions, and optional client/project links.
 - `dashboard.meetings` — Stores scheduled calls and studio meetings with start/end times, place, Meet link, notes, and decisions.
 - `dashboard.meeting_people` — Join table linking meetings to the co-founders attending them.
+- `dashboard.meeting_emails` — Logs every meeting invite, update, or cancellation email (status, sequence, idempotency key) to prevent duplicate sends and count against the daily Resend limit.
 - `dashboard.payments` — Tracks income and expense records in rupees (`pending`, `paid`, `cancelled`); overdue is computed from `due_date`, never stored.
 - `dashboard.activity` — Lightweight audit log of who changed which record and when, with no passwords, tokens, or full notes.

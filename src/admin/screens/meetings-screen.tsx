@@ -4,7 +4,12 @@ import { Button } from "@/components/ui/button";
 import { Field, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
-import { adminApi, type MeetingDto } from "../api";
+import { cn } from "@/lib/utils";
+import {
+  adminApi,
+  type MeetingDto,
+  type MeetingNotificationItem,
+} from "../api";
 import { AdminCalendar } from "../components/calendar";
 import {
   ConflictResolver,
@@ -40,20 +45,22 @@ interface MeetingFormState {
   meet_link: string;
   notes: string;
   decisions: string;
+  notify_by_email: boolean;
 }
 
-function defaultForm(dateKey?: string, userId?: string): MeetingFormState {
+function defaultForm(dateKey?: string, defaultAttendeeIds: string[] = []): MeetingFormState {
   return {
     title: "",
     date: dateKey ?? getTodayIstKey(),
     startTime: "11:00",
     endTime: "11:30",
-    attendee_ids: userId ? [userId] : [],
+    attendee_ids: [...defaultAttendeeIds],
     client_id: "",
     place: "",
     meet_link: "",
     notes: "",
     decisions: "",
+    notify_by_email: true,
   };
 }
 
@@ -71,6 +78,7 @@ function toFormState(m: MeetingDto): MeetingFormState {
     meet_link: m.meet_link ?? "",
     notes: m.notes ?? "",
     decisions: m.decisions ?? "",
+    notify_by_email: true,
   };
 }
 
@@ -116,13 +124,18 @@ export default function MeetingsScreen() {
   const [drawerMode, setDrawerMode] = useState<"closed" | "detail" | "create" | "edit">("closed");
   const [selected, setSelected] = useState<MeetingDto | null>(null);
   const [form, setForm] = useState<MeetingFormState>(() =>
-    defaultForm(undefined, currentUser.id),
+    defaultForm(undefined, teamUsers.map((u) => u.id)),
   );
   const [formError, setFormError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [conflict, setConflict] = useState<MeetingDto | null>(null);
   const [decisionsDraft, setDecisionsDraft] = useState("");
   const [savingDecisions, setSavingDecisions] = useState(false);
+  const [notifySummary, setNotifySummary] = useState<{
+    meetingId: string;
+    items: MeetingNotificationItem[];
+  } | null>(null);
+  const [retryingNotify, setRetryingNotify] = useState(false);
 
   const loadMeetings = useCallback(async () => {
     setError(null);
@@ -156,12 +169,12 @@ export default function MeetingsScreen() {
   const openCreate = useCallback(
     (dateKey?: string) => {
       setSelected(null);
-      setForm(defaultForm(dateKey, currentUser.id));
+      setForm(defaultForm(dateKey, teamUsers.map((u) => u.id)));
       setConflict(null);
       setFormError(null);
       setDrawerMode("create");
     },
-    [currentUser.id],
+    [teamUsers],
   );
 
   const openEdit = useCallback((meeting: MeetingDto) => {
@@ -288,6 +301,7 @@ export default function MeetingsScreen() {
       notes: emptyToNull(form.notes),
       decisions: emptyToNull(form.decisions),
       attendee_ids: form.attendee_ids,
+      notify_by_email: form.notify_by_email,
     };
 
     if (drawerMode === "create") {
@@ -299,6 +313,14 @@ export default function MeetingsScreen() {
         return;
       }
       setMeetings((prev) => [...prev, res.data.item]);
+      if (res.data.notifications && res.data.notifications.length > 0) {
+        setNotifySummary({
+          meetingId: res.data.item.id,
+          items: res.data.notifications,
+        });
+      } else {
+        setNotifySummary(null);
+      }
       bumpRefresh();
       openDetail(res.data.item);
       return;
@@ -328,8 +350,38 @@ export default function MeetingsScreen() {
     const updated = res.data.item;
     setConflict(null);
     setMeetings((prev) => prev.map((m) => (m.id === updated.id ? updated : m)));
+    if (res.data.notifications && res.data.notifications.length > 0) {
+      setNotifySummary({
+        meetingId: updated.id,
+        items: res.data.notifications,
+      });
+    }
     bumpRefresh();
     openDetail(updated);
+  };
+
+  const handleRetryNotifications = async () => {
+    if (!notifySummary) return;
+    const failedIds = notifySummary.items
+      .filter((n) => n.status === "failed")
+      .map((n) => n.id);
+    if (failedIds.length === 0) return;
+
+    setRetryingNotify(true);
+    const res = await adminApi.meetings.retryNotifications(
+      notifySummary.meetingId,
+      failedIds,
+    );
+    setRetryingNotify(false);
+    if (!res.ok) {
+      if (res.status === 401) return onUnauthorized();
+      showBanner(`Could not resend emails: ${res.message}`);
+      return;
+    }
+    setNotifySummary({
+      meetingId: notifySummary.meetingId,
+      items: res.data.notifications,
+    });
   };
 
   const handleSaveDecisions = async () => {
@@ -408,6 +460,59 @@ export default function MeetingsScreen() {
           Calendar, notes, meeting links, and decisions that turn straight into tasks.
         </p>
       </div>
+
+      {/* Email notification status banner */}
+      {notifySummary && notifySummary.items.length > 0 ? (
+        <div
+          role="status"
+          className="flex flex-col gap-3 border-2 border-foreground bg-muted px-4 py-3 text-sm sm:flex-row sm:items-center sm:justify-between"
+        >
+          <div className="min-w-0 space-y-1">
+            <p className="font-extrabold">
+              {notifySummary.items.some((i) => i.status === "failed")
+                ? "Some meeting emails could not be sent."
+                : notifySummary.items.every((i) => i.status === "dry_run")
+                  ? "Preview / local mode — logged who would be emailed:"
+                  : "Meeting email notifications:"}
+            </p>
+            <ul className="flex flex-wrap gap-2 text-xs font-semibold">
+              {notifySummary.items.map((item) => (
+                <li
+                  key={item.id}
+                  className={cn(
+                    "border px-2 py-0.5",
+                    item.status === "failed"
+                      ? "border-foreground bg-foreground text-background"
+                      : "border-border bg-background text-foreground",
+                  )}
+                >
+                  {item.name} · {item.email_type} ·{" "}
+                  {item.status === "dry_run" ? "logged (not sent)" : item.status}
+                </li>
+              ))}
+            </ul>
+          </div>
+          <div className="flex shrink-0 items-center gap-2">
+            {notifySummary.items.some((i) => i.status === "failed") ? (
+              <Button
+                type="button"
+                loading={retryingNotify}
+                onClick={() => void handleRetryNotifications()}
+                className="admin-btn-compact"
+              >
+                Send again
+              </Button>
+            ) : null}
+            <button
+              type="button"
+              onClick={() => setNotifySummary(null)}
+              className="min-h-11 cursor-pointer px-2 text-xs font-extrabold underline"
+            >
+              Dismiss
+            </button>
+          </div>
+        </div>
+      ) : null}
 
       {/* Calendar on top */}
       <AdminCalendar
@@ -805,6 +910,31 @@ export default function MeetingsScreen() {
                 onChange={(e) => setForm({ ...form, decisions: e.target.value })}
               />
             </Field>
+
+            <div className="flex items-center justify-between gap-4 border border-border px-3 py-2.5">
+              <div className="min-w-0">
+                <p className="text-sm font-bold text-foreground">Notify by email</p>
+                <p className="text-xs text-muted-foreground">
+                  Send calendar invites or updates to other selected co-founders (production only).
+                </p>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={form.notify_by_email}
+                onClick={() =>
+                  setForm({ ...form, notify_by_email: !form.notify_by_email })
+                }
+                className={cn(
+                  "inline-flex min-h-11 shrink-0 cursor-pointer items-center gap-2 border-2 px-3 text-xs font-extrabold uppercase tracking-[0.06em] transition-colors",
+                  form.notify_by_email
+                    ? "border-foreground bg-foreground text-background"
+                    : "border-foreground bg-background text-foreground",
+                )}
+              >
+                {form.notify_by_email ? "On" : "Off"}
+              </button>
+            </div>
           </form>
         )}
       </RecordDrawer>

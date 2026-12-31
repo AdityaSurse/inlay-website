@@ -209,6 +209,7 @@ export const meetingCreateSchema = z
     notes: nullableText(5000),
     decisions: nullableText(5000),
     attendee_ids: z.array(uuidSchema).max(20).optional(),
+    notify_by_email: z.boolean().optional(),
   })
   .strict()
   .refine(
@@ -228,6 +229,7 @@ export const meetingUpdateSchema = z
     notes: nullableText(5000),
     decisions: nullableText(5000),
     attendee_ids: z.array(uuidSchema).max(20).optional(),
+    notify_by_email: z.boolean().optional(),
   })
   .strict();
 

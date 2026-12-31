@@ -82,6 +82,9 @@ const PROTECTED_ROUTES: Array<{ method: string; path: string; body?: unknown }> 
   { method: "POST", path: `/enquiries/${randomUUID()}/spam`, body: {} },
   { method: "POST", path: `/enquiries/${randomUUID()}/handled`, body: {} },
 
+  // Meeting notification retry route (data-routes.ts)
+  { method: "POST", path: `/meetings/${randomUUID()}/notifications/retry`, body: {} },
+
   // Unknown route must STILL return 401 (auth runs before router!)
   { method: "GET", path: "/unknown-future-route" },
   { method: "POST", path: "/unknown-future-route", body: {} },

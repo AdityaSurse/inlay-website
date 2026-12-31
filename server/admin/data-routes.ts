@@ -1,9 +1,19 @@
 import { z } from "zod";
 import {
   type AdminDataRepository,
+  type MeetingRecord,
   type MutationResult,
   type ResourceName,
 } from "./data-repo.js";
+import type { MeetingEmailSender } from "./meeting-email.js";
+import {
+  buildCancelNotificationPlan,
+  buildCreateNotificationPlan,
+  buildUpdateNotificationPlan,
+  dispatchMeetingNotifications,
+  type MeetingNotificationRepo,
+  type MeetingNotificationResultItem,
+} from "./meeting-notifications.js";
 import {
   CLIENT_SORT_COLUMNS,
   CLIENT_STAGES,
@@ -46,7 +56,11 @@ export interface DataRouteInput {
   query: URLSearchParams;
   actorId: string;
   nowMs: number;
+  requestId?: string;
+  env?: Record<string, string | undefined>;
   dataRepo: AdminDataRepository;
+  meetingNotifyRepo?: MeetingNotificationRepo;
+  meetingEmailSender?: MeetingEmailSender;
   readJson: () => Promise<{ ok: true; data: unknown } | { ok: false; response: Response }>;
   json: (
     status: number,
@@ -54,6 +68,12 @@ export interface DataRouteInput {
     extraHeaders?: Record<string, string>,
   ) => Response;
 }
+
+const retryNotificationsSchema = z
+  .object({
+    notification_ids: z.array(uuidSchema).max(20).optional(),
+  })
+  .strict();
 
 function badRequest(json: DataRouteInput["json"], message: string): Response {
   return json(400, { ok: false, error: "validation_error", message });
@@ -122,7 +142,20 @@ function parseOptionalUuid(
 export async function dispatchAdminDataRoute(
   input: DataRouteInput,
 ): Promise<Response | null> {
-  const { method, path, query, actorId, nowMs, dataRepo, readJson, json } = input;
+  const {
+    method,
+    path,
+    query,
+    actorId,
+    nowMs,
+    requestId,
+    env,
+    dataRepo,
+    meetingNotifyRepo,
+    meetingEmailSender,
+    readJson,
+    json,
+  } = input;
 
   // 1. GET /api/admin/users (names, roles, photo keys only)
   if (path === "/users") {
@@ -323,8 +356,23 @@ export async function dispatchAdminDataRoute(
       if (resource === "meetings") {
         const v = meetingCreateSchema.safeParse(parsedBody.data);
         if (!v.success) return badRequest(json, firstZodIssue(v.error));
-        const item = await dataRepo.createMeeting(v.data, actorId, nowMs);
-        return json(201, { ok: true, item });
+        const { notify_by_email, ...meetingData } = v.data;
+        const item = await dataRepo.createMeeting(meetingData, actorId, nowMs);
+        let notifications: MeetingNotificationResultItem[] = [];
+        if (notify_by_email !== false && meetingNotifyRepo && env) {
+          const plan = buildCreateNotificationPlan(item, actorId, nowMs);
+          notifications = await dispatchMeetingNotifications({
+            meeting: item,
+            plan,
+            actorId,
+            nowMs,
+            repo: meetingNotifyRepo,
+            env,
+            emailSender: meetingEmailSender,
+            requestId,
+          });
+        }
+        return json(201, { ok: true, item, notifications });
       }
       const v = paymentCreateSchema.safeParse(parsedBody.data);
       if (!v.success) return badRequest(json, firstZodIssue(v.error));
@@ -400,11 +448,48 @@ export async function dispatchAdminDataRoute(
       if (resource === "meetings") {
         const v = meetingUpdateSchema.safeParse(parsedBody.data);
         if (!v.success) return badRequest(json, firstZodIssue(v.error));
-        const { updated_at, ...patch } = v.data;
-        return mapMutationResult(
-          json,
-          await dataRepo.updateMeeting(id, updated_at, patch, actorId, nowMs),
-        );
+        const { updated_at, notify_by_email, ...patch } = v.data;
+        const before =
+          notify_by_email !== false && meetingNotifyRepo
+            ? await dataRepo.getMeeting(id)
+            : null;
+        const result = await dataRepo.updateMeeting(id, updated_at, patch, actorId, nowMs);
+        if (result.outcome !== "ok") {
+          return mapMutationResult(json, result);
+        }
+        let notifications: MeetingNotificationResultItem[] = [];
+        if (notify_by_email !== false && before && meetingNotifyRepo && env) {
+          const currentSeq = await meetingNotifyRepo.getMeetingSequence(id);
+          const { plan, shouldIncrementSequence } = buildUpdateNotificationPlan(
+            before,
+            result.record,
+            actorId,
+            currentSeq + 1,
+            nowMs,
+          );
+          if (plan.length > 0) {
+            if (shouldIncrementSequence) {
+              const newSeq = await meetingNotifyRepo.incrementMeetingSequence(id);
+              for (const p of plan) {
+                if (p.type !== "invite" || p.sequence > currentSeq) {
+                  p.sequence = newSeq;
+                  p.idempotencyKey = `${id}:${p.userId}:${p.type}:seq${newSeq}`;
+                }
+              }
+            }
+            notifications = await dispatchMeetingNotifications({
+              meeting: result.record,
+              plan,
+              actorId,
+              nowMs,
+              repo: meetingNotifyRepo,
+              env,
+              emailSender: meetingEmailSender,
+              requestId,
+            });
+          }
+        }
+        return json(200, { ok: true, item: result.record, notifications });
       }
       const v = paymentUpdateSchema.safeParse(parsedBody.data);
       if (!v.success) return badRequest(json, firstZodIssue(v.error));
@@ -432,10 +517,90 @@ export async function dispatchAdminDataRoute(
       );
     }
     const archive = segments[2] === "archive";
-    return mapMutationResult(
-      json,
-      await dataRepo.setArchived(resource, id, archive, actorId, nowMs),
+    const beforeMeeting =
+      archive && resource === "meetings" && meetingNotifyRepo
+        ? await dataRepo.getMeeting(id)
+        : null;
+    const result = await dataRepo.setArchived(resource, id, archive, actorId, nowMs);
+    if (result.outcome !== "ok") {
+      return mapMutationResult(json, result);
+    }
+    if (archive && resource === "meetings" && beforeMeeting && meetingNotifyRepo && env) {
+      const nextSeq = await meetingNotifyRepo.incrementMeetingSequence(id);
+      const plan = buildCancelNotificationPlan(beforeMeeting, actorId, nextSeq, nowMs);
+      const notifications = await dispatchMeetingNotifications({
+        meeting: beforeMeeting,
+        plan,
+        actorId,
+        nowMs,
+        repo: meetingNotifyRepo,
+        env,
+        emailSender: meetingEmailSender,
+        requestId,
+      });
+      return json(200, { ok: true, item: result.record, notifications });
+    }
+    return json(200, { ok: true, item: result.record });
+  }
+
+  // Action: POST /meetings/:id/notifications/retry
+  if (
+    resource === "meetings" &&
+    segments.length === 4 &&
+    segments[2] === "notifications" &&
+    segments[3] === "retry"
+  ) {
+    if (method !== "POST") {
+      return json(
+        405,
+        { ok: false, error: "method_not_allowed", message: "Method not allowed." },
+        { Allow: "POST" },
+      );
+    }
+    if (!meetingNotifyRepo || !env) {
+      return json(500, {
+        ok: false,
+        error: "internal_error",
+        message: "Email notifications are not configured.",
+      });
+    }
+    const parsedBody = await readJson();
+    if (!parsedBody.ok) return parsedBody.response;
+    const v = retryNotificationsSchema.safeParse(parsedBody.data);
+    if (!v.success) return badRequest(json, firstZodIssue(v.error));
+
+    const meeting: MeetingRecord | null = await dataRepo.getMeeting(id);
+    if (!meeting) {
+      return json(404, { ok: false, error: "not_found", message: "Meeting not found." });
+    }
+
+    const failedRows = await meetingNotifyRepo.listFailedNotifications(
+      id,
+      v.data.notification_ids,
     );
+    if (failedRows.length === 0) {
+      return json(200, { ok: true, notifications: [] });
+    }
+
+    const retryBatch = nowMs;
+    const plan = failedRows.map((row) => ({
+      userId: row.user_id,
+      type: row.email_type,
+      sequence: row.sequence,
+      idempotencyKey: `${meeting.id}:${row.user_id}:${row.email_type}:seq${row.sequence}:retry:${retryBatch}:${row.id}`,
+    }));
+
+    const notifications = await dispatchMeetingNotifications({
+      meeting,
+      plan,
+      actorId,
+      nowMs,
+      repo: meetingNotifyRepo,
+      env,
+      emailSender: meetingEmailSender,
+      requestId,
+    });
+    return json(200, { ok: true, notifications });
   }
 
   return null;

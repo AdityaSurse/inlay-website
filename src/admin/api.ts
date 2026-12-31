@@ -55,6 +55,14 @@ export interface TaskDto {
   is_overdue: boolean;
 }
 
+export interface MeetingNotificationItem {
+  id: string;
+  user_id: string;
+  name: string;
+  email_type: "invite" | "update" | "cancel";
+  status: "pending" | "sent" | "failed" | "skipped" | "dry_run";
+}
+
 export interface MeetingDto {
   id: string;
   title: string;
@@ -357,6 +365,36 @@ export const adminApi = {
   clients: makeResourceApi<ClientDto>("clients"),
   projects: makeResourceApi<ProjectDto>("projects"),
   tasks: makeResourceApi<TaskDto>("tasks"),
-  meetings: makeResourceApi<MeetingDto>("meetings"),
+  meetings: {
+    ...makeResourceApi<MeetingDto>("meetings"),
+    create: (payload: Record<string, unknown>) =>
+      apiFetch<{ ok: true; item: MeetingDto; notifications?: MeetingNotificationItem[] }>(
+        "/api/admin/meetings",
+        { method: "POST", body: JSON.stringify(payload) },
+      ),
+    update: (id: string, payload: Record<string, unknown> & { updated_at: string }) =>
+      apiFetch<
+        { ok: true; item: MeetingDto; notifications?: MeetingNotificationItem[] },
+        MeetingDto
+      >(`/api/admin/meetings/${id}`, {
+        method: "PATCH",
+        body: JSON.stringify(payload),
+      }),
+    archive: (id: string) =>
+      apiFetch<{ ok: true; item: MeetingDto; notifications?: MeetingNotificationItem[] }>(
+        `/api/admin/meetings/${id}/archive`,
+        { method: "POST", body: JSON.stringify({}) },
+      ),
+    retryNotifications: (id: string, notificationIds?: string[]) =>
+      apiFetch<{ ok: true; notifications: MeetingNotificationItem[] }>(
+        `/api/admin/meetings/${id}/notifications/retry`,
+        {
+          method: "POST",
+          body: JSON.stringify(
+            notificationIds ? { notification_ids: notificationIds } : {},
+          ),
+        },
+      ),
+  },
   payments: makeResourceApi<PaymentDto>("payments"),
 };

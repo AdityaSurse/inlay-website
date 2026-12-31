@@ -15,6 +15,11 @@ import {
   type AdminEnquiriesRepository,
 } from "./enquiries-admin-repo.js";
 import { dispatchAdminEnquiriesRoute } from "./enquiries-admin-routes.js";
+import type { MeetingEmailSender } from "./meeting-email.js";
+import {
+  createNeonMeetingNotificationRepo,
+  type MeetingNotificationRepo,
+} from "./meeting-notifications.js";
 import {
   consumeDummyPasswordCheck,
   hashPassword,
@@ -76,6 +81,8 @@ export interface AdminRouterDeps {
   repo?: AdminAuthRepository;
   dataRepo?: AdminDataRepository;
   enquiriesRepo?: AdminEnquiriesRepository;
+  meetingNotifyRepo?: MeetingNotificationRepo;
+  meetingEmailSender?: MeetingEmailSender;
   env?: Record<string, string | undefined>;
   now?: () => number;
   dbTimeoutMs?: number;
@@ -526,13 +533,25 @@ export async function handleAdminRequest(
           databaseUrl,
           deps.dbTimeoutMs ?? ADMIN_DB_TIMEOUT_MS,
         );
+      const meetingNotifyRepo =
+        deps.meetingNotifyRepo ??
+        (path === "/meetings" || path.startsWith("/meetings/")
+          ? createNeonMeetingNotificationRepo(
+              databaseUrl,
+              deps.dbTimeoutMs ?? ADMIN_DB_TIMEOUT_MS,
+            )
+          : undefined);
       const dataResponse = await dispatchAdminDataRoute({
         method: request.method,
         path,
         query,
         actorId: active.user.id,
         nowMs,
+        requestId,
+        env,
         dataRepo,
+        meetingNotifyRepo,
+        meetingEmailSender: deps.meetingEmailSender,
         readJson: () => readJsonBody(request),
         json: adminJson,
       });
