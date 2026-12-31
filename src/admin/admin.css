@@ -1,0 +1,82 @@
+/* Admin dashboard–only styles. Shared palette, font, and base tokens come from src/index.css. */
+
+.admin-root {
+  min-height: 100svh;
+  overflow-x: clip;
+}
+
+.admin-card-cut {
+  border-radius: 0 36px 0 0;
+}
+
+.admin-card-cut-lg {
+  border-radius: 0 clamp(40px, 7vw, 88px) 0 0;
+}
+
+.admin-nav-active {
+  border-radius: 0 22px 0 0;
+}
+
+.admin-btn-compact {
+  min-height: 44px;
+  padding-inline: 1.15rem;
+  font-size: 0.95rem;
+  border-radius: 0 0 0 18px;
+}
+
+.admin-btn-compact:hover {
+  border-radius: 0 18px 0 0;
+}
+
+.admin-nav-item {
+  min-height: 44px;
+  border-radius: 0 0 0 16px;
+  transition: background-color 0.2s, color 0.2s, border-radius 0.25s;
+}
+
+.admin-nav-item:hover {
+  border-radius: 0 16px 0 0;
+}
+
+.admin-nav-item[aria-current="page"] {
+  border-radius: 0 22px 0 0;
+}
+
+.admin-menu-display {
+  font-weight: 860;
+  font-stretch: 118%;
+  font-size: clamp(2rem, 11vw, 3.5rem);
+  letter-spacing: -0.04em;
+  line-height: 1.05;
+}
+
+.admin-search-input {
+  height: 44px;
+  font-size: 0.95rem;
+}
+
+@keyframes admin-wipe {
+  0% {
+    opacity: 0.95;
+    clip-path: circle(0% at 100% 0%);
+  }
+  45% {
+    opacity: 0.95;
+    clip-path: circle(145% at 100% 0%);
+  }
+  100% {
+    opacity: 0;
+    clip-path: circle(145% at 100% 0%);
+  }
+}
+
+.admin-wipe-overlay {
+  animation: admin-wipe 260ms cubic-bezier(0.76, 0, 0.24, 1) forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .admin-wipe-overlay {
+    animation: none !important;
+    display: none !important;
+  }
+}
