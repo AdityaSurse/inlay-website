@@ -10,7 +10,7 @@ import {
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { formatInr } from "../lib/format";
-import type { StatCardDatum, TimeRange } from "../sample-data";
+import type { StatCardDatum, TimeRange } from "../lib/ui-types";
 import { KitEmptyPanel, KitErrorPanel, KitLoadingBlock } from "./state-panels";
 
 const STAT_ICONS: Record<StatCardDatum["icon"], LucideIcon> = {
@@ -176,9 +176,11 @@ function SingleStatCard({ datum }: { datum: StatCardDatum }) {
         )}
       </div>
 
-      <div className="border-t border-border/60 pt-3">
-        <MiniSparkline kind={datum.chartKind} series={datum.series} />
-      </div>
+      {datum.series.length > 1 ? (
+        <div className="border-t border-border/60 pt-3">
+          <MiniSparkline kind={datum.chartKind} series={datum.series} />
+        </div>
+      ) : null}
     </article>
   );
 }
@@ -186,8 +188,9 @@ function SingleStatCard({ datum }: { datum: StatCardDatum }) {
 export interface StatsCardsProps {
   title: string;
   updatedLabel: string;
-  range: TimeRange;
-  onRangeChange: (range: TimeRange) => void;
+  range?: TimeRange;
+  onRangeChange?: (range: TimeRange) => void;
+  showRangeSwitch?: boolean;
   cards: StatCardDatum[];
   loading?: boolean;
   error?: string | null;
@@ -197,8 +200,9 @@ export interface StatsCardsProps {
 export function StatsCards({
   title,
   updatedLabel,
-  range,
+  range = "30d",
   onRangeChange,
+  showRangeSwitch = true,
   cards,
   loading = false,
   error = null,
@@ -214,31 +218,33 @@ export function StatsCards({
           <p className="text-xs font-medium text-muted-foreground">{updatedLabel}</p>
         </div>
 
-        <div
-          role="group"
-          aria-label="Date range"
-          className="inline-flex w-full shrink-0 border border-foreground sm:w-auto"
-        >
-          {RANGE_OPTIONS.map((opt) => {
-            const active = opt.id === range;
-            return (
-              <button
-                key={opt.id}
-                type="button"
-                aria-pressed={active}
-                onClick={() => onRangeChange(opt.id)}
-                className={cn(
-                  "min-h-11 flex-1 cursor-pointer whitespace-nowrap px-3.5 text-sm font-bold transition-colors sm:flex-none",
-                  active
-                    ? "bg-foreground text-background"
-                    : "bg-background text-foreground hover:bg-muted",
-                )}
-              >
-                {opt.label}
-              </button>
-            );
-          })}
-        </div>
+        {showRangeSwitch && onRangeChange ? (
+          <div
+            role="group"
+            aria-label="Date range"
+            className="inline-flex w-full shrink-0 border border-foreground sm:w-auto"
+          >
+            {RANGE_OPTIONS.map((opt) => {
+              const active = opt.id === range;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => onRangeChange(opt.id)}
+                  className={cn(
+                    "min-h-11 flex-1 cursor-pointer whitespace-nowrap px-3.5 text-sm font-bold transition-colors sm:flex-none",
+                    active
+                      ? "bg-foreground text-background"
+                      : "bg-background text-foreground hover:bg-muted",
+                  )}
+                >
+                  {opt.label}
+                </button>
+              );
+            })}
+          </div>
+        ) : null}
       </div>
 
       {loading ? (

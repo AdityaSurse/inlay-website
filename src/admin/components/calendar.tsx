@@ -7,7 +7,7 @@ import {
   getIstDateKey,
   getMonthGridMondayFirst,
 } from "../lib/format";
-import type { MeetingEvent } from "../sample-data";
+import type { MeetingEvent } from "../lib/ui-types";
 import { EventCard } from "./event-card";
 import { KitEmptyPanel, KitErrorPanel, KitLoadingBlock } from "./state-panels";
 
@@ -35,6 +35,7 @@ export interface AdminCalendarProps {
   loading?: boolean;
   error?: string | null;
   onAddMeeting?: (dateKey: string) => void;
+  onOpenMeeting?: (event: MeetingEvent) => void;
   onRetry?: () => void;
 }
 
@@ -45,6 +46,7 @@ export function AdminCalendar({
   loading = false,
   error = null,
   onAddMeeting,
+  onOpenMeeting,
   onRetry,
 }: AdminCalendarProps) {
   const effectiveToday = todayKey ?? getIstDateKey(new Date());
@@ -228,6 +230,7 @@ export function AdminCalendar({
                 key={event.id}
                 event={event}
                 overlapping={overlapIds.has(event.id)}
+                onOpen={onOpenMeeting}
               />
             ))}
           </div>

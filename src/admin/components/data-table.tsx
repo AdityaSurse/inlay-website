@@ -428,8 +428,8 @@ export function DataTable<T, K extends string>({
         </div>
       ) : (
         <>
-          {/* Desktop table (>= md) */}
-          <div className="hidden md:block">
+          {/* Desktop table (>= lg) */}
+          <div className="hidden overflow-x-auto lg:block">
             <table className="w-full border-collapse text-left text-sm">
               <caption className="sr-only">{caption}</caption>
               <thead className="border-b border-foreground bg-muted">
@@ -547,8 +547,8 @@ export function DataTable<T, K extends string>({
             </table>
           </div>
 
-          {/* Mobile cards (< md): zero sideways scrolling */}
-          <ul className="divide-y divide-border md:hidden" role="list">
+          {/* Mobile & tablet cards (< lg): zero sideways scrolling or clipped columns */}
+          <ul className="divide-y divide-border lg:hidden" role="list">
             {table.pagination.items.map((row) => {
               const id = getRowId(row);
               const checked = selectedIds.has(id);

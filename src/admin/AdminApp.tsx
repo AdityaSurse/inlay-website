@@ -1,31 +1,62 @@
-import { useCallback, useEffect, useState } from "react";
+import {
+  lazy,
+  Suspense,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { X } from "lucide-react";
 import { Mark } from "@/components/site/mark";
-import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
-import { Field, FieldLabel } from "@/components/ui/field";
-import { Textarea } from "@/components/ui/textarea";
+import { adminApi, type ClientDto, type ProjectDto, type TeamUserOption } from "./api";
 import { AdminIntro, AdminWipe } from "./components/admin-chrome";
 import { DashboardShell } from "./components/dashboard-shell";
-import { fetchMe, logoutRequest, type AuthUser } from "./lib/auth-api";
+import { GlobalSearchDropdown } from "./components/global-search";
+import { KitLoadingBlock } from "./components/state-panels";
+import { UndoToast, type UndoToastItem } from "./components/undo-toast";
 import {
-  getInitials,
-  getNavItem,
-  readAdminRoute,
-  type AdminRoute,
-} from "./lib/routes";
+  WorkspaceProvider,
+  type ResourceKind,
+  type ScreenIntent,
+} from "./context/workspace-context";
+import { fetchMe, logoutRequest, type AuthUser } from "./lib/auth-api";
+import { getInitials, readAdminRoute, type AdminRoute } from "./lib/routes";
 import {
   ChangePasswordForm,
   ForcedPasswordChangeScreen,
 } from "./screens/change-password-screen";
-import { KitScreen } from "./screens/kit-screen";
 import { LoginScreen } from "./screens/login-screen";
-import { WorkspaceScreen } from "./screens/workspace-screens";
 
-type PanelState =
-  | null
-  | { kind: "action"; route: AdminRoute }
-  | { kind: "password" };
+// Lazy-load each screen so its code only downloads when opened.
+const HomeScreen = lazy(() => import("./screens/home-screen"));
+const ClientsScreen = lazy(() => import("./screens/clients-screen"));
+const ProjectsScreen = lazy(() => import("./screens/projects-screen"));
+const TasksScreen = lazy(() => import("./screens/tasks-screen"));
+const MeetingsScreen = lazy(() => import("./screens/meetings-screen"));
+const MoneyScreen = lazy(() => import("./screens/money-screen"));
+
+// Dev-only component kit route (/admin#kit). Excluded from production builds.
+const DevKitScreen = import.meta.env.DEV
+  ? lazy(() =>
+      import("./screens/kit-screen").then((mod) => ({ default: mod.KitScreen })),
+    )
+  : null;
+
+interface UndoTarget extends UndoToastItem {
+  resource: ResourceKind;
+  recordId: string;
+  onRestored?: () => void;
+}
+
+function ScreenFallback({ label }: { label: string }) {
+  return (
+    <div className="mx-auto w-full max-w-6xl py-4">
+      <KitLoadingBlock label={`Loading ${label}…`} rows={5} />
+    </div>
+  );
+}
 
 export default function AdminApp() {
   const [authStatus, setAuthStatus] = useState<
@@ -42,8 +73,18 @@ export default function AdminApp() {
   );
   const [wipeKey, setWipeKey] = useState(0);
   const [searchQuery, setSearchQuery] = useState("");
-  const [panel, setPanel] = useState<PanelState>(null);
-  const [passwordSavedNotice, setPasswordSavedNotice] = useState(false);
+  const [passwordOpen, setPasswordOpen] = useState(false);
+  const [banner, setBanner] = useState<string | null>(null);
+
+  // Shared lookup caches & cross-screen state
+  const [teamUsers, setTeamUsers] = useState<TeamUserOption[]>([]);
+  const [clients, setClients] = useState<ClientDto[]>([]);
+  const [projects, setProjects] = useState<ProjectDto[]>([]);
+  const [refreshTick, setRefreshTick] = useState(0);
+  const [intent, setIntent] = useState<ScreenIntent | null>(null);
+  const intentCounterRef = useRef(1);
+  const undoCounterRef = useRef(1);
+  const [undoItem, setUndoItem] = useState<UndoTarget | null>(null);
 
   const navigate = useCallback((next: AdminRoute) => {
     setRoute((prev) => {
@@ -55,6 +96,38 @@ export default function AdminApp() {
     if (window.location.hash !== nextHash) {
       window.location.hash = nextHash;
     }
+  }, []);
+
+  const handleSessionExpired = useCallback(() => {
+    setPendingRoute(route);
+    setPasswordOpen(false);
+    setUser(null);
+    setUndoItem(null);
+    setSessionMessage("Your session ended. Log in again to continue.");
+    setAuthStatus("signed_out");
+  }, [route]);
+
+  const refreshLookups = useCallback(async () => {
+    const [uRes, cRes, pRes] = await Promise.all([
+      adminApi.users.list(),
+      adminApi.clients.list({ pageSize: 50, sortBy: "business_name", sortDir: "asc" }),
+      adminApi.projects.list({ pageSize: 50, sortBy: "name", sortDir: "asc" }),
+    ]);
+    if (
+      (!uRes.ok && uRes.status === 401) ||
+      (!cRes.ok && cRes.status === 401) ||
+      (!pRes.ok && pRes.status === 401)
+    ) {
+      handleSessionExpired();
+      return;
+    }
+    if (uRes.ok) setTeamUsers(uRes.data.items);
+    if (cRes.ok) setClients(cRes.data.items);
+    if (pRes.ok) setProjects(pRes.data.items);
+  }, [handleSessionExpired]);
+
+  const bumpRefresh = useCallback(() => {
+    setRefreshTick((t) => t + 1);
   }, []);
 
   // Check active session on mount.
@@ -81,6 +154,34 @@ export default function AdminApp() {
     };
   }, []);
 
+  // Load lookups once signed in and allowed past forced password change.
+  useEffect(() => {
+    if (authStatus !== "signed_in" || !user || user.mustChangePassword) return;
+    void refreshLookups();
+  }, [authStatus, user, refreshLookups]);
+
+  // Auto-refresh when the user returns to this tab.
+  useEffect(() => {
+    if (authStatus !== "signed_in" || !user || user.mustChangePassword) return;
+    let lastRefreshAt = Date.now();
+    const maybeRefresh = () => {
+      const now = Date.now();
+      if (now - lastRefreshAt < 1500) return;
+      lastRefreshAt = now;
+      void refreshLookups();
+      bumpRefresh();
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") maybeRefresh();
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    window.addEventListener("focus", maybeRefresh);
+    return () => {
+      document.removeEventListener("visibilitychange", onVisibility);
+      window.removeEventListener("focus", maybeRefresh);
+    };
+  }, [authStatus, user, refreshLookups, bumpRefresh]);
+
   useEffect(() => {
     const onHashChange = () => {
       if (import.meta.env.DEV && window.location.hash === "#kit") {
@@ -100,21 +201,87 @@ export default function AdminApp() {
   }, []);
 
   useEffect(() => {
-    if (!panel) return;
+    if (!passwordOpen) return;
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setPanel(null);
+      if (event.key === "Escape") setPasswordOpen(false);
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [panel]);
+  }, [passwordOpen]);
 
-  const handleSessionExpired = useCallback(() => {
-    setPendingRoute(route);
-    setPanel(null);
-    setUser(null);
-    setSessionMessage("Your session ended. Log in again to continue.");
-    setAuthStatus("signed_out");
-  }, [route]);
+  const showBanner = useCallback((message: string) => {
+    setBanner(message);
+  }, []);
+
+  const navigateWithIntent = useCallback(
+    (next: Omit<ScreenIntent, "token">) => {
+      intentCounterRef.current += 1;
+      setIntent({ ...next, token: intentCounterRef.current });
+      navigate(next.route);
+    },
+    [navigate],
+  );
+
+  const clearIntent = useCallback(() => {
+    setIntent(null);
+  }, []);
+
+  const archiveWithUndo = useCallback(
+    async (
+      resource: ResourceKind,
+      id: string,
+      label: string,
+      onDone?: () => void,
+    ) => {
+      const api = adminApi[resource];
+      const res = await api.archive(id);
+      if (!res.ok) {
+        if (res.status === 401) {
+          handleSessionExpired();
+          return;
+        }
+        setBanner(`Could not archive "${label}": ${res.message}`);
+        return;
+      }
+      onDone?.();
+      await refreshLookups();
+      bumpRefresh();
+      undoCounterRef.current += 1;
+      setUndoItem({
+        id: undoCounterRef.current,
+        resource,
+        recordId: id,
+        label: `Archived "${label}"`,
+        onRestored: onDone,
+      });
+    },
+    [handleSessionExpired, refreshLookups, bumpRefresh],
+  );
+
+  const handleUndo = useCallback(async () => {
+    if (!undoItem) return;
+    const target = undoItem;
+    setUndoItem((curr) => (curr ? { ...curr, undoing: true } : null));
+    const res = await adminApi[target.resource].restore(target.recordId);
+    if (!res.ok) {
+      setUndoItem(null);
+      if (res.status === 401) {
+        handleSessionExpired();
+        return;
+      }
+      setBanner(`Could not undo archive: ${res.message}`);
+      return;
+    }
+    setUndoItem(null);
+    await refreshLookups();
+    bumpRefresh();
+    target.onRestored?.();
+    setBanner("Restored.");
+  }, [undoItem, handleSessionExpired, refreshLookups, bumpRefresh]);
+
+  const dismissUndo = useCallback(() => {
+    setUndoItem(null);
+  }, []);
 
   const handleLoginSuccess = useCallback(
     (signedInUser: AuthUser) => {
@@ -135,17 +302,69 @@ export default function AdminApp() {
 
   const handleLogout = useCallback(async () => {
     await logoutRequest();
-    setPanel(null);
+    setPasswordOpen(false);
     setSearchQuery("");
-    setPasswordSavedNotice(false);
+    setBanner(null);
+    setUndoItem(null);
     setUser(null);
     setSessionMessage(null);
     setAuthStatus("signed_out");
   }, []);
 
+  const handlePrimaryAction = useCallback(
+    (activeRoute: AdminRoute) => {
+      if (activeRoute === "home") {
+        navigateWithIntent({ route: "clients", kind: "create" });
+        return;
+      }
+      navigateWithIntent({ route: activeRoute, kind: "create" });
+    },
+    [navigateWithIntent],
+  );
+
+  const workspaceValue = useMemo(
+    () =>
+      user
+        ? {
+            currentUser: user,
+            teamUsers,
+            clients,
+            projects,
+            refreshTick,
+            intent,
+            clearIntent,
+            navigateWithIntent,
+            refreshLookups,
+            bumpRefresh,
+            onUnauthorized: handleSessionExpired,
+            archiveWithUndo,
+            showBanner,
+          }
+        : null,
+    [
+      user,
+      teamUsers,
+      clients,
+      projects,
+      refreshTick,
+      intent,
+      clearIntent,
+      navigateWithIntent,
+      refreshLookups,
+      bumpRefresh,
+      handleSessionExpired,
+      archiveWithUndo,
+      showBanner,
+    ],
+  );
+
   // Dev-only component kit route (/admin#kit). Eliminated in production builds.
-  if (import.meta.env.DEV && isKit) {
-    return <KitScreen />;
+  if (import.meta.env.DEV && isKit && DevKitScreen) {
+    return (
+      <Suspense fallback={<ScreenFallback label="component kit" />}>
+        <DevKitScreen />
+      </Suspense>
+    );
   }
 
   if (authStatus === "checking") {
@@ -161,7 +380,7 @@ export default function AdminApp() {
     );
   }
 
-  if (authStatus === "signed_out" || !user) {
+  if (authStatus === "signed_out" || !user || !workspaceValue) {
     return (
       <LoginScreen
         onSuccess={handleLoginSuccess}
@@ -182,7 +401,7 @@ export default function AdminApp() {
   }
 
   return (
-    <>
+    <WorkspaceProvider value={workspaceValue}>
       <AdminIntro />
       <AdminWipe transitionKey={wipeKey} />
       <DashboardShell
@@ -194,49 +413,64 @@ export default function AdminApp() {
         }}
         searchQuery={searchQuery}
         onSearchChange={setSearchQuery}
-        onNavigate={navigate}
-        onPrimaryAction={(targetRoute) =>
-          setPanel({ kind: "action", route: targetRoute })
+        searchResultsSlot={
+          <GlobalSearchDropdown
+            query={searchQuery}
+            onSelect={(targetRoute, id) =>
+              navigateWithIntent({ route: targetRoute, kind: "open", entityId: id })
+            }
+            onClear={() => setSearchQuery("")}
+            onUnauthorized={handleSessionExpired}
+          />
         }
+        onNavigate={navigate}
+        onPrimaryAction={handlePrimaryAction}
         onChangePassword={() => {
-          setPasswordSavedNotice(false);
-          setPanel({ kind: "password" });
+          setBanner(null);
+          setPasswordOpen(true);
         }}
         onLogout={handleLogout}
       >
-        {passwordSavedNotice ? (
+        {banner ? (
           <div
             role="status"
             className="mx-auto mb-6 flex max-w-6xl items-center justify-between gap-3 border border-foreground bg-muted px-4 py-3 text-sm font-semibold"
           >
-            <span>Password updated. All other sessions have been signed out.</span>
+            <span className="min-w-0 break-words">{banner}</span>
             <button
               type="button"
-              onClick={() => setPasswordSavedNotice(false)}
-              className="min-h-11 cursor-pointer px-2 text-xs font-extrabold underline"
+              onClick={() => setBanner(null)}
+              className="min-h-11 shrink-0 cursor-pointer px-2 text-xs font-extrabold underline"
             >
               Dismiss
             </button>
           </div>
         ) : null}
 
-        <WorkspaceScreen
-          route={route}
-          searchQuery={searchQuery}
-          onNavigate={navigate}
-          onPrimaryAction={(targetRoute) =>
-            setPanel({ kind: "action", route: targetRoute })
-          }
-        />
+        <Suspense fallback={<ScreenFallback label={route} />}>
+          {route === "home" ? <HomeScreen /> : null}
+          {route === "clients" ? <ClientsScreen /> : null}
+          {route === "projects" ? <ProjectsScreen /> : null}
+          {route === "tasks" ? <TasksScreen /> : null}
+          {route === "meetings" ? <MeetingsScreen /> : null}
+          {route === "money" ? <MoneyScreen /> : null}
+        </Suspense>
       </DashboardShell>
 
-      {panel ? (
+      <UndoToast
+        item={undoItem}
+        durationMs={8000}
+        onUndo={() => void handleUndo()}
+        onDismiss={dismissUndo}
+      />
+
+      {passwordOpen ? (
         <div
           role="dialog"
           aria-modal="true"
           aria-labelledby="admin-dialog-title"
           className="on-white fixed inset-0 z-[98] flex items-center justify-center bg-black/70 p-4"
-          onClick={() => setPanel(null)}
+          onClick={() => setPasswordOpen(false)}
         >
           <Card
             className="admin-card-cut w-full max-w-md border-2 border-foreground bg-background text-foreground"
@@ -246,63 +480,36 @@ export default function AdminApp() {
               <div className="flex items-start justify-between gap-4">
                 <div className="space-y-1">
                   <p className="text-xs font-extrabold uppercase tracking-[0.1em] text-muted-foreground">
-                    {panel.kind === "password" ? "Account" : "Coming in Phase 6"}
+                    Account
                   </p>
                   <h2
                     id="admin-dialog-title"
                     className="text-xl font-bold tracking-tight"
                   >
-                    {panel.kind === "password"
-                      ? "Change password"
-                      : getNavItem(panel.route).primaryAction}
+                    Change password
                   </h2>
                 </div>
                 <button
                   type="button"
-                  onClick={() => setPanel(null)}
+                  onClick={() => setPasswordOpen(false)}
                   aria-label="Close dialog"
                   className="flex h-11 w-11 shrink-0 cursor-pointer items-center justify-center border-2 border-foreground text-foreground hover:bg-foreground hover:text-background"
                 >
                   <X aria-hidden="true" className="h-5 w-5" />
                 </button>
               </div>
-
-              {panel.kind === "password" ? (
-                <ChangePasswordForm
-                  onSuccess={(updated) => {
-                    setUser(updated);
-                    setPanel(null);
-                    setPasswordSavedNotice(true);
-                  }}
-                  onUnauthorized={handleSessionExpired}
-                />
-              ) : (
-                <div className="space-y-4">
-                  <p className="text-sm text-muted-foreground">
-                    Saving records here connects to the Neon database in Phase 6.
-                  </p>
-                  <Field>
-                    <FieldLabel htmlFor="preview-item-note">Notes</FieldLabel>
-                    <Textarea
-                      id="preview-item-note"
-                      rows={3}
-                      disabled
-                      placeholder="Available in Phase 6"
-                    />
-                  </Field>
-                  <Button
-                    type="button"
-                    onClick={() => setPanel(null)}
-                    className="admin-btn-compact self-end"
-                  >
-                    Got it
-                  </Button>
-                </div>
-              )}
+              <ChangePasswordForm
+                onSuccess={(updated) => {
+                  setUser(updated);
+                  setPasswordOpen(false);
+                  setBanner("Password updated. All other sessions have been signed out.");
+                }}
+                onUnauthorized={handleSessionExpired}
+              />
             </CardContent>
           </Card>
         </div>
       ) : null}
-    </>
+    </WorkspaceProvider>
   );
 }

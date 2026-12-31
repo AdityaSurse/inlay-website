@@ -8,7 +8,7 @@ import {
   formatIstTime,
   formatIstWeekday,
 } from "../lib/format";
-import type { MeetingEvent } from "../sample-data";
+import type { MeetingEvent } from "../lib/ui-types";
 import { KitErrorPanel, KitLoadingBlock } from "./state-panels";
 
 function downloadIcs(event: MeetingEvent): void {
@@ -30,6 +30,7 @@ export interface EventCardProps {
   loading?: boolean;
   error?: string | null;
   onRetry?: () => void;
+  onOpen?: (event: MeetingEvent) => void;
 }
 
 export function EventCard({
@@ -38,6 +39,7 @@ export function EventCard({
   loading = false,
   error = null,
   onRetry,
+  onOpen,
 }: EventCardProps) {
   if (loading) {
     return (
@@ -86,9 +88,19 @@ export function EventCard({
         {/* Details */}
         <div className="min-w-0 flex-1 space-y-1">
           <div className="flex flex-wrap items-center gap-2">
-            <h3 className="break-words text-base font-extrabold leading-snug text-foreground">
-              {event.title}
-            </h3>
+            {onOpen ? (
+              <button
+                type="button"
+                onClick={() => onOpen(event)}
+                className="cursor-pointer break-words text-left text-base font-extrabold leading-snug text-foreground hover:underline"
+              >
+                {event.title}
+              </button>
+            ) : (
+              <h3 className="break-words text-base font-extrabold leading-snug text-foreground">
+                {event.title}
+              </h3>
+            )}
             {overlapping ? (
               <span className="inline-flex items-center border-2 border-foreground bg-background px-2 py-0.5 text-[11px] font-extrabold uppercase tracking-[0.06em] text-foreground">
                 Overlap

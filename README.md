@@ -520,7 +520,7 @@ Private internal dashboard for the four Inlay co-founders, served at `/admin` on
 It lives inside this same repository, builds as a second Vite HTML entry (`admin/index.html`), and deploys on the same Vercel project with the same Neon Postgres database.
 No new domain, no new repository, and no new Vercel project.
 
-> **Status:** Phase 6 complete — full dashboard API (`users`, `home`, `money/summary`, `search`, and `clients`/`projects`/`tasks`/`meetings`/`payments`) runs inside `api/admin.ts` behind the Phase 5 auth gate, with strict Zod schemas, `updated_at` conflict detection (`409`), archive/restore, IST date logic, `src/admin/api.ts`, and fake-DB tests. Screens not yet wired.
+> **Status:** Phase 7 complete — all six lazy-loaded screens (`Home`, `Clients`, `Projects`, `Tasks`, `Meetings`, `Money`) are wired to `src/admin/api.ts` using the Phase 3 components, with side-panel forms/details, `409` conflict resolution, 8-second archive Undo, global `/` search, auto-refresh on tab return, and zero sample data in production builds.
 
 ### Not in version 1
 
@@ -960,6 +960,6 @@ Every route below returns JSON with `Cache-Control: no-store`, sets no CORS head
 - [x] **Phase 4:** Database — `db/migrations/002_dashboard.sql` (`dashboard` schema with users, sessions, login_attempts, clients, projects, tasks, meetings, meeting_people, payments, activity) and `docs/database.md`
 - [x] **Phase 5:** Login — `scrypt` (`N=32768, r=8, p=3`), hashed session cookies (`__Host-`, `HttpOnly`, `Secure`, `SameSite=Strict`, 7d idle / 30d max), single `api/admin.ts` router, `npm run admin:user` CLI (max 4 active), login rate limit, forced first-login password change, wired UI, and fake-DB tests
 - [x] **Phase 6:** API — dashboard routes (`users`, `home`, `money/summary`, `search`, `clients`, `projects`, `tasks`, `meetings`, `payments`) inside `api/admin.ts` with `.strict()` Zod checks, `409` optimistic locking, archive/restore, IST date rules, `src/admin/api.ts`, and fake-DB tests
-- [ ] **Phase 7:** Screens — wire Home, Clients, Projects, Tasks, Meetings, and Money to `/api/admin/*`
+- [x] **Phase 7:** Screens — wired Home, Clients, Projects, Tasks, Meetings, and Money to `/api/admin/*` with lazy screen chunks, side-panel forms, `409` conflict comparison, 8 s archive Undo, `/` global search, tab-return refresh, and no sample data in production builds
 - [ ] **Phase 8:** Website enquiries — triage `enquiries` inside `/admin#clients` and convert leads to clients/projects
 - [ ] **Phase 9:** Security and launch — `noindex`, security review, tests, live smoke check, and go-live on `inlay.solutions/admin`

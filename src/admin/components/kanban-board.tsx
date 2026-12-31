@@ -8,7 +8,7 @@ import {
 import { MoreHorizontal, Plus } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { formatIstDate, getIstDateKey } from "../lib/format";
-import type { KanbanTask, TaskColumnId, TaskPriority } from "../sample-data";
+import type { KanbanTask, TaskColumnId, TaskPriority } from "../lib/ui-types";
 import { KitEmptyPanel, KitErrorPanel, KitLoadingBlock } from "./state-panels";
 
 const COLUMNS: Array<{ id: TaskColumnId; label: string }> = [
@@ -186,6 +186,7 @@ export interface KanbanBoardProps {
   error?: string | null;
   onMoveTask: (taskId: string, targetColumn: TaskColumnId) => void;
   onAddTask: (column: TaskColumnId) => void;
+  onOpenTask?: (task: KanbanTask) => void;
   onRetry?: () => void;
 }
 
@@ -196,6 +197,7 @@ export function KanbanBoard({
   error = null,
   onMoveTask,
   onAddTask,
+  onOpenTask,
   onRetry,
 }: KanbanBoardProps) {
   const effectiveToday = todayKey ?? getIstDateKey(new Date());
@@ -384,8 +386,8 @@ export function KanbanBoard({
                           draggingId === task.id && "border-foreground opacity-70",
                         )}
                       >
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <div className="flex min-w-0 flex-wrap gap-1.5">
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="flex min-w-0 flex-1 flex-wrap gap-1.5">
                             <span
                               className={cn(
                                 "inline-flex items-center border px-2 py-0.5 text-[11px] font-bold",
@@ -407,9 +409,19 @@ export function KanbanBoard({
                         </div>
 
                         <div className="min-w-0 space-y-1">
-                          <h4 className="break-words text-sm font-bold leading-snug text-foreground">
-                            {task.title}
-                          </h4>
+                          {onOpenTask ? (
+                            <button
+                              type="button"
+                              onClick={() => onOpenTask(task)}
+                              className="w-full cursor-pointer break-words text-left text-sm font-bold leading-snug text-foreground hover:underline"
+                            >
+                              {task.title}
+                            </button>
+                          ) : (
+                            <h4 className="break-words text-sm font-bold leading-snug text-foreground">
+                              {task.title}
+                            </h4>
+                          )}
                           <p className="line-clamp-1 text-xs text-muted-foreground">
                             {task.description}
                           </p>

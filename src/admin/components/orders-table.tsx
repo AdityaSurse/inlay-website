@@ -3,7 +3,7 @@ import { ArrowUpRight, IndianRupee, Search } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
 import { formatInr, formatIstDate } from "../lib/format";
-import type { SampleOrderPayment } from "../sample-data";
+import type { OrderPaymentRow } from "../lib/ui-types";
 import {
   StatusChip,
   TablePaginationFooter,
@@ -11,10 +11,10 @@ import {
 } from "./data-table";
 import { KitEmptyPanel, KitErrorPanel, KitLoadingBlock } from "./state-panels";
 
-type PaymentFilter = "All" | SampleOrderPayment["status"];
+type PaymentFilter = "All" | OrderPaymentRow["status"];
 
 const STATUS_VARIANTS: Record<
-  SampleOrderPayment["status"],
+  OrderPaymentRow["status"],
   "solid" | "muted" | "bold-outline"
 > = {
   Paid: "solid",
@@ -23,13 +23,14 @@ const STATUS_VARIANTS: Record<
 };
 
 export interface OrdersTableProps {
-  payments: readonly SampleOrderPayment[];
+  payments: readonly OrderPaymentRow[];
   subtitle?: string;
   pageSize?: number;
   loading?: boolean;
   error?: string | null;
   onRetry?: () => void;
-  onOpenPayment?: (payment: SampleOrderPayment) => void;
+  onOpenPayment?: (payment: OrderPaymentRow) => void;
+  onMarkPaid?: (payment: OrderPaymentRow) => void;
 }
 
 export function OrdersTable({
@@ -40,6 +41,7 @@ export function OrdersTable({
   error = null,
   onRetry,
   onOpenPayment,
+  onMarkPaid,
 }: OrdersTableProps) {
   const [filter, setFilter] = useState<PaymentFilter>("All");
 
@@ -56,7 +58,7 @@ export function OrdersTable({
   const totalCollected = useMemo(
     () =>
       payments
-        .filter((p) => p.status === "Paid")
+        .filter((p) => p.status === "Paid" && p.direction !== "expense")
         .reduce((sum, p) => sum + p.amount, 0),
     [payments],
   );
@@ -70,7 +72,7 @@ export function OrdersTable({
   );
 
   const table = useTableController<
-    SampleOrderPayment,
+    OrderPaymentRow,
     "clientName" | "date" | "amount" | "status" | "reference"
   >({
     rows: filterScoped,
@@ -256,14 +258,25 @@ export function OrdersTable({
                       {payment.reference}
                     </td>
                     <td className="px-4 py-2 text-right align-middle">
-                      <button
-                        type="button"
-                        onClick={() => onOpenPayment?.(payment)}
-                        aria-label={`Open ${payment.reference}`}
-                        className="inline-flex h-11 w-11 cursor-pointer items-center justify-center border border-transparent text-foreground hover:border-foreground hover:bg-muted"
-                      >
-                        <ArrowUpRight aria-hidden="true" className="h-4 w-4" />
-                      </button>
+                      <div className="inline-flex items-center justify-end gap-1.5">
+                        {onMarkPaid && payment.status !== "Paid" ? (
+                          <button
+                            type="button"
+                            onClick={() => onMarkPaid(payment)}
+                            className="inline-flex min-h-11 cursor-pointer items-center whitespace-nowrap border border-foreground bg-background px-2.5 text-xs font-bold hover:bg-foreground hover:text-background"
+                          >
+                            Mark paid
+                          </button>
+                        ) : null}
+                        <button
+                          type="button"
+                          onClick={() => onOpenPayment?.(payment)}
+                          aria-label={`Open ${payment.reference}`}
+                          className="inline-flex h-11 w-11 cursor-pointer items-center justify-center border border-transparent text-foreground hover:border-foreground hover:bg-muted"
+                        >
+                          <ArrowUpRight aria-hidden="true" className="h-4 w-4" />
+                        </button>
+                      </div>
                     </td>
                   </tr>
                 ))}
@@ -315,6 +328,15 @@ export function OrdersTable({
                   <span className="tabular-nums">{formatIstDate(payment.date)}</span>
                   <span className="break-all font-mono">{payment.reference}</span>
                 </div>
+                {onMarkPaid && payment.status !== "Paid" ? (
+                  <button
+                    type="button"
+                    onClick={() => onMarkPaid(payment)}
+                    className="btn btn-line admin-btn-compact w-full"
+                  >
+                    Mark as paid
+                  </button>
+                ) : null}
               </li>
             ))}
           </ul>

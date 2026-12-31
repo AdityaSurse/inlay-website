@@ -3,19 +3,26 @@ import shravan from "@/assets/shravan.jpg";
 import amey from "@/assets/amey.jpg";
 import aarav from "@/assets/aarav.jpg";
 import type { MonthlyCashflow } from "./lib/format";
+import type {
+  KanbanTask,
+  MeetingEvent,
+  OrderPaymentRow,
+  StatCardDatum,
+  TaskColumnId,
+  TaskPriority,
+  TimeRange,
+} from "./lib/ui-types";
 
-export type TimeRange = "7d" | "30d" | "90d";
-
-export interface StatCardDatum {
-  id: string;
-  label: string;
-  value: number;
-  format: "number" | "currency";
-  icon: "users" | "projects" | "tasks" | "rupee";
-  changePercent: number | null; // null shows "No earlier data"
-  chartKind: "line" | "bars";
-  series: number[];
-}
+export type {
+  KanbanTask,
+  MeetingEvent,
+  OrderPaymentRow,
+  StatCardDatum,
+  TaskColumnId,
+  TaskPriority,
+  TimeRange,
+};
+export type SampleOrderPayment = OrderPaymentRow;
 
 export const SAMPLE_STATS_BY_RANGE: Record<TimeRange, StatCardDatum[]> = {
   "7d": [
@@ -171,17 +178,6 @@ export const SAMPLE_CLIENTS: SampleClientRow[] = [
   { id: "c12", name: "Isha Verma", company: "Clearview Optics", email: "isha@clearview.in", status: "Active", value: 145000, updatedAt: "2026-12-08T13:15:00Z" },
 ];
 
-export interface SampleOrderPayment {
-  id: string;
-  reference: string;
-  clientName: string;
-  clientInitials: string;
-  projectName: string;
-  date: string;
-  amount: number;
-  status: "Paid" | "Pending" | "Overdue";
-}
-
 export const SAMPLE_PAYMENTS: SampleOrderPayment[] = [
   { id: "p1", reference: "INV-2026-014", clientName: "Kiran Stores", clientInitials: "KS", projectName: "Payment Reminder Bot", date: "2026-12-30T09:00:00Z", amount: 120000, status: "Paid" },
   { id: "p2", reference: "INV-2026-013", clientName: "Deccan Logistics", clientInitials: "DL", projectName: "Dispatch Sheet Automation", date: "2026-12-27T11:30:00Z", amount: 85000, status: "Pending" },
@@ -211,22 +207,6 @@ export const SAMPLE_CASHFLOW: MonthlyCashflow[] = [
   { month: "Nov", income: 136000, expenses: 46000 },
   { month: "Dec", income: 172000, expenses: 54000 },
 ];
-
-export type TaskColumnId = "todo" | "doing" | "done";
-export type TaskPriority = "High" | "Medium" | "Low";
-
-export interface KanbanTask {
-  id: string;
-  column: TaskColumnId;
-  priority: TaskPriority;
-  clientOrProject: string;
-  title: string;
-  description: string;
-  dueDate: string; // YYYY-MM-DD (IST)
-  ownerName: string;
-  ownerInitials: string;
-  ownerPhoto?: string;
-}
 
 export const SAMPLE_TASKS: KanbanTask[] = [
   {
@@ -302,17 +282,6 @@ export const SAMPLE_TASKS: KanbanTask[] = [
     ownerPhoto: aditya,
   },
 ];
-
-export interface MeetingEvent {
-  id: string;
-  title: string;
-  startAt: string; // ISO UTC
-  endAt: string; // ISO UTC
-  location: string;
-  meetLink?: string;
-  description?: string;
-  attendees?: string;
-}
 
 export const SAMPLE_MEETINGS: MeetingEvent[] = [
   {
