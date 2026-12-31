@@ -511,3 +511,455 @@ Follow [`docs/launch-checklist.md`](./docs/launch-checklist.md) for the complete
 - Verify `inlay.solutions` in Resend (SPF, DKIM, and starter DMARC)
 - Verify zero CSP Report-Only violations across all animations before enforcing `Content-Security-Policy`
 - Pages use `#work` style links, so static hosting works without extra routing setup
+
+---
+
+## Admin dashboard
+
+Private internal dashboard for the four Inlay co-founders, served at `/admin` on our existing domain (`inlay.solutions`).
+It lives inside this same repository, builds as a second Vite HTML entry (`admin/index.html`), and deploys on the same Vercel project with the same Neon Postgres database.
+No new domain, no new repository, and no new Vercel project.
+
+> **Status:** Phase 1 complete — documentation and updated `AGENTS.md` only. No admin dashboard code exists yet.
+
+### Not in version 1
+
+Explicitly out of scope for v1: **chat**, **video calls**, **AI features**, **GST**, and **full accounting**.
+
+### The six screens
+
+When signed out, `/admin` shows a minimal login screen (no public sign-up). Once signed in, co-founders use six screens:
+
+| Screen | Route | Purpose |
+| --- | --- | --- |
+| **Home** | `/admin` (or `/admin#home`) | At-a-glance snapshot: key numbers, revenue/enquiry overview chart, recent enquiries, upcoming meetings, and open tasks |
+| **Clients** | `/admin#clients` | Website enquiries (leads) plus active and past clients, contact details, status triage, and one-click conversion from lead to won client |
+| **Projects** | `/admin#projects` | Active and completed client projects linked to a client, owner, stage, deadline, and agreed value |
+| **Tasks** | `/admin#tasks` | Team work tracker across `To do`, `Doing`, and `Done`, filterable by project and assignee |
+| **Meetings** | `/admin#meetings` | Internal and client calls/meetings with date, time (`Asia/Kolkata`), attendees, agenda notes, and calendar view |
+| **Money** | `/admin#money` | Simple payment and invoice tracking (pending, paid, overdue, cancelled) linked to clients/projects — no GST or full accounting |
+
+### Dashboard components to build
+
+All new dashboard components live in `src/admin/components/`.
+
+| Component | Purpose | Used on |
+| --- | --- | --- |
+| **Dashboard Shell** | Sidebar/mobile navigation, top bar with current co-founder & sign-out button, page header, and auth guard layout | All six signed-in screens (Home, Clients, Projects, Tasks, Meetings, Money) |
+| **Stats Cards** | Compact KPI tiles with label, numeric value (`tabular-nums`), and optional comparison note (e.g. open leads, active projects, overdue payments) | Home, Clients, Projects, Money |
+| **Data Table** | Reusable sortable/filterable table with empty states, row click handler, and status badges | Clients (enquiries & client list), Projects (list view), Tasks (optional list view) |
+| **Orders Table** | Payment/invoice-focused table showing reference, client, project, amount (`₹`), due date, and payment status pill | Money, Home (recent payments summary) |
+| **Overview Chart** | Monochrome bar/area chart (black/white/grey tokens matching `src/index.css`) showing monthly enquiries or collected payments | Home, Money |
+| **Kanban Board** | Three-column board (`To do`, `Doing`, `Done`) for moving tasks across stages with keyboard-accessible status controls | Tasks, Projects (project-scoped task view) |
+| **Calendar** | Month/week grid displaying scheduled meetings and project deadlines in `Asia/Kolkata` | Meetings |
+| **Event Card** | Compact card showing meeting title, client/project link, date/time (`IST`), location/link note, and co-founder attendees | Home (upcoming meetings), Meetings (agenda list & selected day panel) |
+
+### Reused website components
+
+Dashboard code may **import** from the public website without editing it. If a component needs slightly different spacing or behaviour, add a thin wrapper under `src/admin/components/`.
+
+| Existing file | Export(s) | Reused where in `/admin` |
+| --- | --- | --- |
+| `src/components/ui/button.tsx` | `Button` | Login submit, modal/form saves, "Convert to client", "New task", sign-out actions (wrapped for secondary/compact variants if needed) |
+| `src/components/ui/card.tsx` | `Card`, `CardContent` | Login box, Stats Cards, Event Card, Kanban task cards, chart container |
+| `src/components/ui/field.tsx` | `Field`, `FieldLabel` | Login form, password-change form, client/project/task/meeting/payment forms |
+| `src/components/ui/input.tsx` | `Input` | Login, search/filter bars, client/project/task/meeting/payment fields |
+| `src/components/ui/textarea.tsx` | `Textarea` | Notes, task descriptions, meeting agendas, enquiry reply notes |
+| `src/components/site/mark.tsx` | `Mark`, `Piece` | Sidebar brand mark, login header, loading indicator |
+| `src/components/site/heading.tsx` | `Heading` | Optional screen headings where the cut-reveal animation fits |
+| `src/lib/utils.ts` | `cn` | Class-name merging across all `src/admin/` components |
+| `src/index.css` | Theme tokens, `.on-black`/`.on-white`, `Archivo Variable`, `.btn`, `.field`, `.chip`, `.cut` | Shared monochrome design system, typography, focus rings, and reduced-motion rules |
+| `src/assets/` | `aditya.jpg`, `shravan.jpg`, `amey.jpg`, `aarav.jpg`, `mark-black.svg` | Co-founder avatars on tasks, meetings, and top bar; brand mark on login |
+
+*(Marketing-only components — `aperture-scroll-hero`, `fancy-fluid-cursor`, `immersive-full-screen-nav`, `wordmark-reveal-footer`, `stacking-cards`, `motion-scroll-horizontal`, `scroll-velocity-text`, `hover-image-reveal`, `reading-text-reveal`, `contact-form`, `demos`, and `art` — are not imported into `/admin`.)*
+
+### Admin architecture diagrams
+
+#### a. How `/admin`, the public site, the APIs and Neon fit together
+
+```mermaid
+flowchart LR
+    VIS["Public visitor"]
+    TEAM["4 co-founders"]
+    PUB["Public site (index.html at /)"]
+    ADM["Admin SPA (admin/index.html at /admin)"]
+    PUBAPI["Public API (/api/contact)"]
+    ADMAPI["Admin API (/api/admin/*)"]
+    DB["Neon Postgres (shared DB)"]
+    MAIL["Resend (enquiry alerts)"]
+
+    VIS -->|"Browse & enquire"| PUB
+    PUB -->|"POST JSON"| PUBAPI
+    PUBAPI -->|"Save enquiry"| DB
+    PUBAPI -->|"Notify team"| MAIL
+    MAIL -->|"Email alert"| TEAM
+
+    TEAM -->|"Sign in at /admin"| ADM
+    ADM -->|"Cookie-authenticated requests"| ADMAPI
+    ADMAPI -->|"Read/write all tables"| DB
+
+    classDef visitor fill:#dbeafe,stroke:#1d4ed8,color:#1e3a8a,stroke-width:2px
+    classDef team fill:#dcfce7,stroke:#15803d,color:#14532d,stroke-width:2px
+    classDef pub fill:#ede9fe,stroke:#6d28d9,color:#2e1065,stroke-width:2px
+    classDef adm fill:#e0f2fe,stroke:#0369a1,color:#0c4a6e,stroke-width:2px
+    classDef api fill:#ccfbf1,stroke:#0f766e,color:#134e4a,stroke-width:2px
+    classDef db fill:#fef3c7,stroke:#b45309,color:#78350f,stroke-width:2px
+    classDef mail fill:#ffe4e6,stroke:#be123c,color:#881337,stroke-width:2px
+
+    class VIS visitor
+    class TEAM team
+    class PUB pub
+    class ADM adm
+    class PUBAPI,ADMAPI api
+    class DB db
+    class MAIL mail
+```
+
+**Legend:**
+- **Blue:** Public website visitors
+- **Green:** The 4 Inlay co-founders
+- **Purple:** Existing locked public site (`/`)
+- **Sky blue:** New admin dashboard entry (`/admin`)
+- **Teal:** Vercel Functions (`/api/contact` public, `/api/admin/*` protected)
+- **Amber:** Shared Neon Postgres database (`sin1` / `ap-southeast-1`)
+- **Rose:** Resend email notifications for incoming enquiries
+
+#### b. Login flow
+
+```mermaid
+flowchart TD
+    OPEN["Co-founder opens /admin"] --> SESS{"Valid session cookie?"}
+    SESS -->|"Expired or missing"| FORM["Show login form (email + password)"]
+    SESS -->|"Valid & active"| CHECKPW{"Must change password?"}
+
+    FORM --> SUBMIT["POST /api/admin/login"]
+    SUBMIT --> LIMIT{"Too many failed attempts?"}
+    LIMIT -->|"Yes"| R429["429 Locked temporarily (Retry-After)"]
+    LIMIT -->|"No"| VERIFY["Verify scrypt hash (timingSafeEqual)"]
+    VERIFY -->|"Wrong password"| FAIL["Record failure, reply 401"]
+    FAIL --> FORM
+    VERIFY -->|"Correct password"| CREATE["Create hashed session (HttpOnly cookie)"]
+    CREATE --> CHECKPW
+
+    CHECKPW -->|"Yes (first login)"| CHANGE["Force password change (/api/admin/password)"]
+    CHANGE -->|"Saved"| DASH["Open /admin dashboard"]
+    CHECKPW -->|"No"| DASH
+
+    classDef entry fill:#dbeafe,stroke:#1d4ed8,color:#1e3a8a,stroke-width:2px
+    classDef check fill:#ccfbf1,stroke:#0f766e,color:#134e4a,stroke-width:2px
+    classDef form fill:#ede9fe,stroke:#6d28d9,color:#2e1065,stroke-width:2px
+    classDef warn fill:#ffedd5,stroke:#c2410c,color:#7c2d12,stroke-width:2px
+    classDef fail fill:#fee2e2,stroke:#b91c1c,color:#7f1d1d,stroke-width:2px
+    classDef ok fill:#dcfce7,stroke:#15803d,color:#14532d,stroke-width:2px
+    classDef first fill:#fef3c7,stroke:#b45309,color:#78350f,stroke-width:2px
+
+    class OPEN,SUBMIT entry
+    class SESS,LIMIT,VERIFY,CHECKPW check
+    class FORM form
+    class R429 warn
+    class FAIL fail
+    class CREATE,DASH ok
+    class CHANGE first
+```
+
+**Legend:**
+- **Blue:** Entry and login submission
+- **Teal:** Server-side checks (session, rate limit, `scrypt` verification, first-login flag)
+- **Purple:** Login form UI (no public sign-up link)
+- **Orange:** Brute-force protection (`429` with `Retry-After`)
+- **Red:** Wrong password (`401`, generic message — never reveals whether the email exists)
+- **Amber:** First-login mandatory password change before dashboard access
+- **Green:** Active authenticated session and dashboard access
+
+#### c. Enquiry to payment lifecycle
+
+```mermaid
+flowchart LR
+    ENQ["Website enquiry (enquiries: status=new)"]
+    LEAD["Lead triage (status=contacted)"]
+    LOST["Closed / Spam (status=lost or spam)"]
+    WON["Won client (clients row + status=won)"]
+    PROJ["Project (projects row linked to client)"]
+    PAY["Payment / Invoice (payments: pending -> paid)"]
+
+    ENQ -->|"Co-founder reviews & replies"| LEAD
+    LEAD -->|"Not a fit / spam"| LOST
+    LEAD -->|"Deal signed (convert action)"| WON
+    WON -->|"Scope & deadline set"| PROJ
+    PROJ -->|"Milestone billed & received"| PAY
+
+    classDef enquiry fill:#dbeafe,stroke:#1d4ed8,color:#1e3a8a,stroke-width:2px
+    classDef lead fill:#e0f2fe,stroke:#0369a1,color:#0c4a6e,stroke-width:2px
+    classDef lost fill:#fee2e2,stroke:#b91c1c,color:#7f1d1d,stroke-width:2px
+    classDef client fill:#dcfce7,stroke:#15803d,color:#14532d,stroke-width:2px
+    classDef project fill:#ede9fe,stroke:#6d28d9,color:#2e1065,stroke-width:2px
+    classDef money fill:#fef3c7,stroke:#b45309,color:#78350f,stroke-width:2px
+
+    class ENQ enquiry
+    class LEAD lead
+    class LOST lost
+    class WON client
+    class PROJ project
+    class PAY money
+```
+
+**Legend:**
+- **Blue:** Incoming public enquiry saved by `POST /api/contact`
+- **Sky blue:** Active lead under follow-up in `/admin#clients`
+- **Red:** Enquiry closed as `lost` or `spam`
+- **Green:** Converted client record linked back to the original enquiry
+- **Purple:** Client project created in `/admin#projects`
+- **Amber:** Payment tracked in `/admin#money` from `pending` to `paid` (or `overdue` / `cancelled`)
+
+#### d. Task lifecycle (Kanban Board)
+
+```mermaid
+flowchart LR
+    TODO["To do (status=todo)"]
+    DOING["Doing (status=doing)"]
+    DONE["Done (status=done)"]
+
+    TODO -->|"Start work (PATCH /api/admin/tasks/:id)"| DOING
+    DOING -->|"Mark complete"| DONE
+    DOING -->|"Blocked / paused"| TODO
+    DONE -->|"Reopen if needed"| DOING
+
+    classDef todo fill:#f1f5f9,stroke:#475569,color:#0f172a,stroke-width:2px
+    classDef doing fill:#fef3c7,stroke:#b45309,color:#78350f,stroke-width:2px
+    classDef done fill:#dcfce7,stroke:#15803d,color:#14532d,stroke-width:2px
+
+    class TODO todo
+    class DOING doing
+    class DONE done
+```
+
+**Legend:**
+- **Slate:** Queued work in **To do**
+- **Amber:** In-progress work in **Doing**
+- **Green:** Completed work in **Done**
+
+### Database schema (ER diagram)
+
+The existing `enquiries` table stays compatible with `POST /api/contact`; all other tables below are new for `/admin`.
+
+```mermaid
+erDiagram
+    admin_users ||--o{ admin_sessions : "has"
+    admin_users ||--o{ audit_log : "records"
+    admin_users ||--o{ clients : "owns"
+    admin_users ||--o{ projects : "leads"
+    admin_users ||--o{ tasks : "assigned_to"
+    enquiries ||--o| clients : "converts_to"
+    clients ||--o{ projects : "has"
+    clients ||--o{ meetings : "schedules"
+    clients ||--o{ payments : "billed"
+    projects ||--o{ tasks : "contains"
+    projects ||--o{ meetings : "reviews"
+    projects ||--o{ payments : "tracks"
+
+    admin_users {
+        uuid id PK
+        text email UK
+        text name
+        text role
+        text password_hash
+        boolean must_change_password
+        boolean is_active
+        timestamptz created_at
+    }
+
+    admin_sessions {
+        uuid id PK
+        uuid user_id FK
+        text token_hash UK
+        timestamptz expires_at
+        timestamptz revoked_at
+        timestamptz created_at
+    }
+
+    login_attempts {
+        uuid id PK
+        text email_hash
+        text ip_hash
+        boolean succeeded
+        timestamptz created_at
+    }
+
+    enquiries {
+        uuid id PK
+        timestamptz created_at
+        text name
+        text email
+        text message
+        text status
+        text notify_status
+        text environment
+        text ip_hash
+    }
+
+    clients {
+        uuid id PK
+        uuid enquiry_id FK
+        uuid owner_id FK
+        text name
+        text company
+        text email
+        text phone
+        text status
+        text notes
+        timestamptz created_at
+    }
+
+    projects {
+        uuid id PK
+        uuid client_id FK
+        uuid owner_id FK
+        text title
+        text status
+        numeric value_inr
+        date start_date
+        date due_date
+        text notes
+        timestamptz created_at
+    }
+
+    tasks {
+        uuid id PK
+        uuid project_id FK
+        uuid assignee_id FK
+        text title
+        text description
+        text status
+        text priority
+        int position
+        date due_date
+        timestamptz created_at
+    }
+
+    meetings {
+        uuid id PK
+        uuid client_id FK
+        uuid project_id FK
+        text title
+        timestamptz starts_at
+        timestamptz ends_at
+        text location_or_link
+        text attendees
+        text notes
+        timestamptz created_at
+    }
+
+    payments {
+        uuid id PK
+        uuid client_id FK
+        uuid project_id FK
+        text reference UK
+        text label
+        numeric amount_inr
+        text status
+        date due_date
+        date paid_at
+        timestamptz created_at
+    }
+
+    audit_log {
+        uuid id PK
+        uuid actor_id FK
+        text action
+        text entity_type
+        uuid entity_id
+        jsonb metadata
+        timestamptz created_at
+    }
+```
+
+### Updated folder structure (locked vs new)
+
+```text
+inlay/
+├── index.html                    # 🔒 Locked public site HTML entry
+├── reference/                    # 🔒 Locked public site references
+├── public/                       # 🔒 Existing public favicons & touch icon
+├── vite.config.ts                # ⚙️  Edit ONLY to add admin/index.html build entry
+│
+├── src/
+│   ├── App.tsx, main.tsx, ...    # 🔒 Locked public site (never edit)
+│   ├── components/               # 🔒 Locked shared UI — dashboard may import only
+│   ├── lib/                      # 🔒 Locked helpers — dashboard may import only
+│   ├── assets/                   # 🔒 Locked photos/logo — dashboard may import only
+│   ├── index.css                 # 🔒 Locked design tokens — dashboard may import only
+│   └── admin/                    # ✨ New (planned) — all admin dashboard front-end code
+│       ├── main.tsx              # Admin React entry point
+│       ├── AdminApp.tsx          # Auth gate + hash routing for the 6 screens
+│       ├── components/           # Dashboard Shell, Stats Cards, Data Table, Orders Table,
+│       │                         # Overview Chart, Kanban Board, Calendar, Event Card, wrappers
+│       ├── screens/              # Login, Home, Clients, Projects, Tasks, Meetings, Money
+│       └── lib/                  # Typed API client for /api/admin/*
+│
+├── admin/                        # ✨ New (planned)
+│   └── index.html                # Second Vite HTML entry served at /admin
+│
+├── api/
+│   ├── contact.ts                # Existing public POST /api/contact
+│   └── admin/                    # ✨ New (planned) — protected /api/admin/* Vercel Functions
+├── server/
+│   ├── contact-*.ts, email.ts,   # Existing public enquiry backend
+│   │   enquiries-repo.ts
+│   └── admin/                    # ✨ New (planned) — scrypt auth, sessions, CSRF/origin, repos
+├── db/migrations/
+│   ├── 001_enquiries.sql         # Existing public enquiries table
+│   └── 002_admin.sql             # ✨ New (planned) — admin, CRM, tasks, meetings, payments, audit
+├── scripts/
+│   ├── ...                       # Existing DB, retry, and smoke-test scripts
+│   └── admin-seed.ts             # ✨ New (planned) — interactive CLI to create co-founder accounts
+└── tests/
+    ├── contact.test.ts           # Existing contact form tests
+    └── admin/                    # ✨ New (planned) — auth, session, and admin API tests
+```
+
+### API routes under `/api/admin` (planned)
+
+Every route below returns JSON with `Cache-Control: no-store`, sets no CORS headers, validates request bodies with Zod, and enforces `Origin` host matching on mutations (`POST`, `PATCH`, `DELETE`). Except for `POST /api/admin/login`, **every route checks the session on the server** and returns `401` if unauthenticated.
+
+| Method | Route | Auth | Purpose |
+| --- | --- | --- | --- |
+| `POST` | `/api/admin/login` | Public (rate-limited) | Verify email + `scrypt` password hash, issue `HttpOnly` session cookie |
+| `POST` | `/api/admin/logout` | Session | Revoke current session row in DB and clear cookie |
+| `GET` | `/api/admin/me` | Session | Return signed-in co-founder profile and `must_change_password` flag |
+| `POST` | `/api/admin/password` | Session | Change password (required on first login); revokes other sessions |
+| `GET` | `/api/admin/overview` | Session | Aggregated stats, chart series, recent enquiries, upcoming meetings, open tasks |
+| `GET` | `/api/admin/enquiries` | Session | List/filter website enquiries from `enquiries` |
+| `PATCH` | `/api/admin/enquiries/[id]` | Session | Update enquiry `status` (`new`, `contacted`, `won`, `lost`, `spam`) |
+| `POST` | `/api/admin/enquiries/[id]/convert` | Session | Create a `clients` row from an enquiry and mark it `won` in one transaction |
+| `GET` / `POST` | `/api/admin/clients` | Session | List clients or add a new client |
+| `GET` / `PATCH` / `DELETE` | `/api/admin/clients/[id]` | Session | View, edit, or archive/delete a client |
+| `GET` / `POST` | `/api/admin/projects` | Session | List projects or create a project for a client |
+| `GET` / `PATCH` / `DELETE` | `/api/admin/projects/[id]` | Session | View, update, or remove a project |
+| `GET` / `POST` | `/api/admin/tasks` | Session | List tasks (for Kanban/list) or create a task |
+| `PATCH` / `DELETE` | `/api/admin/tasks/[id]` | Session | Move task (`todo`/`doing`/`done`), reorder, reassign, edit, or delete |
+| `GET` / `POST` | `/api/admin/meetings` | Session | List meetings (range filter for Calendar) or create a meeting |
+| `PATCH` / `DELETE` | `/api/admin/meetings/[id]` | Session | Edit or cancel a meeting |
+| `GET` / `POST` | `/api/admin/payments` | Session | List payments (`Orders Table`) or record a new invoice/payment |
+| `PATCH` / `DELETE` | `/api/admin/payments/[id]` | Session | Update payment status (`pending`, `paid`, `overdue`, `cancelled`) or delete |
+
+### Security rules
+
+- **Server-side session check on every request:** Every `/api/admin/*` route (except `/api/admin/login`) verifies the session cookie against `admin_sessions` in Postgres before reading or changing any data. Client-side UI guards are for convenience only.
+- **`scrypt` password hashes only:** Passwords are never stored or logged in plain text. Hash with Node's built-in `crypto.scrypt` using a unique random per-user salt, and verify with `crypto.timingSafeEqual`.
+- **No public sign-up:** Only the 4 co-founders have accounts, created through a local interactive CLI script (`scripts/admin-seed.ts`). Temporary passwords force a change on first login (`must_change_password = true`).
+- **Session cookies:** Opaque random token (32 bytes); only its SHA-256 hash is stored in `admin_sessions`. Cookie flags: `HttpOnly`, `Secure`, `SameSite=Lax`, `Path=/api/admin`, server-side expiry and revocation.
+- **Brute-force protection:** Failed logins are tracked in `login_attempts` (with hashed email and hashed IP — no raw IPs). Repeated failures return `429` with `Retry-After`. Wrong email and wrong password both return the same generic `401` message.
+- **No indexing & no caching:** Serve `/admin` and `/api/admin/*` with `X-Robots-Tag: noindex, nofollow` and `Cache-Control: no-store`.
+- **Injection & privacy hygiene:** Parameterised SQL only (`@neondatabase/serverless`), Zod validation on all inputs, `Origin` host check on state-changing requests, no CORS headers, `audit_log` for sensitive actions (login, password change, convert, delete), and never log passwords, tokens, or visitor PII.
+
+### Admin dashboard roadmap
+
+- [x] **Phase 1:** README — architecture, diagrams, schema, routes, security rules, and updated `AGENTS.md`
+- [ ] **Phase 2:** Admin page and layout — `admin/index.html`, `vite.config.ts` multi-entry, `vercel.json` `/admin` route, and `Dashboard Shell`
+- [ ] **Phase 3:** Dashboard components — `Stats Cards`, `Data Table`, `Orders Table`, `Overview Chart`, `Kanban Board`, `Calendar`, and `Event Card`
+- [ ] **Phase 4:** Database — `db/migrations/002_admin.sql` for admin, sessions, login attempts, clients, projects, tasks, meetings, payments, and audit log
+- [ ] **Phase 5:** Login — `scrypt` hashing, CLI co-founder seed script, session cookies, login rate limit, and forced first-login password change
+- [ ] **Phase 6:** API — `/api/admin/*` Vercel Functions with server-side session checks, Zod validation, and tests
+- [ ] **Phase 7:** Screens — wire Home, Clients, Projects, Tasks, Meetings, and Money to `/api/admin/*`
+- [ ] **Phase 8:** Website enquiries — triage `enquiries` inside `/admin#clients` and convert leads to clients/projects
+- [ ] **Phase 9:** Security and launch — `noindex`, security review, tests, live smoke check, and go-live on `inlay.solutions/admin`
