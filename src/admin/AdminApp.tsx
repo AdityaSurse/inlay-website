@@ -13,6 +13,7 @@ import {
   readAdminRoute,
   type AdminRoute,
 } from "./lib/routes";
+import { KitScreen } from "./screens/kit-screen";
 import { LoginScreen } from "./screens/login-screen";
 import { WorkspaceScreen } from "./screens/workspace-screens";
 
@@ -23,6 +24,9 @@ type PanelState =
 
 export default function AdminApp() {
   const [signedIn, setSignedIn] = useState(false);
+  const [isKit, setIsKit] = useState(
+    () => import.meta.env.DEV && window.location.hash === "#kit",
+  );
   const [route, setRoute] = useState<AdminRoute>(() =>
     readAdminRoute(window.location.hash),
   );
@@ -44,6 +48,11 @@ export default function AdminApp() {
 
   useEffect(() => {
     const onHashChange = () => {
+      if (import.meta.env.DEV && window.location.hash === "#kit") {
+        setIsKit(true);
+        return;
+      }
+      setIsKit(false);
       const next = readAdminRoute(window.location.hash);
       setRoute((prev) => {
         if (prev === next) return prev;
@@ -78,7 +87,12 @@ export default function AdminApp() {
     setSignedIn(false);
   }, []);
 
-  // Production builds always show LoginScreen in Phase 2 (no real auth yet).
+  // Dev-only component kit route (/admin#kit). Eliminated in production builds.
+  if (import.meta.env.DEV && isKit) {
+    return <KitScreen />;
+  }
+
+  // Production builds always show LoginScreen in Phase 2/3 (no real auth yet).
   if (!signedIn || !import.meta.env.DEV) {
     return <LoginScreen onDevLogin={handleDevLogin} />;
   }

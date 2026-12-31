@@ -520,7 +520,7 @@ Private internal dashboard for the four Inlay co-founders, served at `/admin` on
 It lives inside this same repository, builds as a second Vite HTML entry (`admin/index.html`), and deploys on the same Vercel project with the same Neon Postgres database.
 No new domain, no new repository, and no new Vercel project.
 
-> **Status:** Phase 2 complete — `admin/index.html`, login screen, `Dashboard Shell`, and six placeholder screens are built with no database, auth, or API yet (dev-only sample data preview).
+> **Status:** Phase 3 complete — all 7 dashboard components (`Stats Cards`, `Data Table`, `Orders Table`, `Overview Chart`, `Kanban Board`, `Calendar`, `Event Card`) are built with sample data, a dev-only `/admin#kit` page, and unit tests. No database or API wired yet.
 
 ### Not in version 1
 
@@ -956,7 +956,7 @@ Every route below returns JSON with `Cache-Control: no-store`, sets no CORS head
 
 - [x] **Phase 1:** README — architecture, diagrams, schema, routes, security rules, and updated `AGENTS.md`
 - [x] **Phase 2:** Admin page and layout — `admin/index.html`, `vite.config.ts` multi-entry, `vercel.json` `/admin` route, and `Dashboard Shell`
-- [ ] **Phase 3:** Dashboard components — `Stats Cards`, `Data Table`, `Orders Table`, `Overview Chart`, `Kanban Board`, `Calendar`, and `Event Card`
+- [x] **Phase 3:** Dashboard components — `Stats Cards`, `Data Table`, `Orders Table`, `Overview Chart`, `Kanban Board`, `Calendar`, and `Event Card`
 - [ ] **Phase 4:** Database — `db/migrations/002_admin.sql` for admin, sessions, login attempts, clients, projects, tasks, meetings, payments, and audit log
 - [ ] **Phase 5:** Login — `scrypt` hashing, CLI co-founder seed script, session cookies, login rate limit, and forced first-login password change
 - [ ] **Phase 6:** API — `/api/admin/*` Vercel Functions with server-side session checks, Zod validation, and tests

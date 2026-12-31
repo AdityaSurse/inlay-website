@@ -79,4 +79,58 @@
     animation: none !important;
     display: none !important;
   }
+  .admin-skeleton {
+    animation: none !important;
+  }
 }
+
+/* Phase 3 dashboard component primitives: 1px borders, no shadows, monochrome only */
+
+.admin-panel {
+  border: 1px solid #c4c4c4;
+  background: #fff;
+  color: #000;
+  border-radius: 0 28px 0 0;
+  box-shadow: none;
+}
+
+.admin-panel-sm {
+  border: 1px solid #c4c4c4;
+  background: #fff;
+  color: #000;
+  border-radius: 0 20px 0 0;
+  box-shadow: none;
+}
+
+.admin-stripe-bg {
+  background-image: repeating-linear-gradient(
+    -45deg,
+    #737373,
+    #737373 2px,
+    #d4d4d4 2px,
+    #d4d4d4 5px
+  );
+}
+
+@keyframes admin-pulse {
+  0%, 100% { opacity: 0.45; }
+  50% { opacity: 0.9; }
+}
+
+.admin-skeleton {
+  background: #ededed;
+  animation: admin-pulse 1.2s ease-in-out infinite;
+}
+
+.admin-popover {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 4px);
+  z-index: 40;
+  min-width: 150px;
+  border: 1px solid #000;
+  background: #fff;
+  color: #000;
+  box-shadow: none;
+}
+
