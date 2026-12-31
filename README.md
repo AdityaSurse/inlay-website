@@ -520,7 +520,7 @@ Private internal dashboard for the four Inlay co-founders, served at `/admin` on
 It lives inside this same repository, builds as a second Vite HTML entry (`admin/index.html`), and deploys on the same Vercel project with the same Neon Postgres database.
 No new domain, no new repository, and no new Vercel project.
 
-> **Status:** Phase 3 complete — all 7 dashboard components (`Stats Cards`, `Data Table`, `Orders Table`, `Overview Chart`, `Kanban Board`, `Calendar`, `Event Card`) are built with sample data, a dev-only `/admin#kit` page, and unit tests. No database or API wired yet.
+> **Status:** Phase 4 complete — Postgres migration `db/migrations/002_dashboard.sql` (`dashboard` schema with 10 tables) and `docs/database.md` are ready. Migration not yet applied to Neon; no API or login yet.
 
 ### Not in version 1
 
@@ -908,7 +908,7 @@ inlay/
 │   └── admin/                    # ✨ New (planned) — scrypt auth, sessions, CSRF/origin, repos
 ├── db/migrations/
 │   ├── 001_enquiries.sql         # Existing public enquiries table
-│   └── 002_admin.sql             # ✨ New (planned) — admin, CRM, tasks, meetings, payments, audit
+│   └── 002_dashboard.sql         # ✨ New — dashboard schema (10 tables, docs/database.md)
 ├── scripts/
 │   ├── ...                       # Existing DB, retry, and smoke-test scripts
 │   └── admin-seed.ts             # ✨ New (planned) — interactive CLI to create co-founder accounts
@@ -957,7 +957,7 @@ Every route below returns JSON with `Cache-Control: no-store`, sets no CORS head
 - [x] **Phase 1:** README — architecture, diagrams, schema, routes, security rules, and updated `AGENTS.md`
 - [x] **Phase 2:** Admin page and layout — `admin/index.html`, `vite.config.ts` multi-entry, `vercel.json` `/admin` route, and `Dashboard Shell`
 - [x] **Phase 3:** Dashboard components — `Stats Cards`, `Data Table`, `Orders Table`, `Overview Chart`, `Kanban Board`, `Calendar`, and `Event Card`
-- [ ] **Phase 4:** Database — `db/migrations/002_admin.sql` for admin, sessions, login attempts, clients, projects, tasks, meetings, payments, and audit log
+- [x] **Phase 4:** Database — `db/migrations/002_dashboard.sql` (`dashboard` schema with users, sessions, login_attempts, clients, projects, tasks, meetings, meeting_people, payments, activity) and `docs/database.md`
 - [ ] **Phase 5:** Login — `scrypt` hashing, CLI co-founder seed script, session cookies, login rate limit, and forced first-login password change
 - [ ] **Phase 6:** API — `/api/admin/*` Vercel Functions with server-side session checks, Zod validation, and tests
 - [ ] **Phase 7:** Screens — wire Home, Clients, Projects, Tasks, Meetings, and Money to `/api/admin/*`
