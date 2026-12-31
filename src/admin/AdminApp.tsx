@@ -11,9 +11,15 @@ import { X } from "lucide-react";
 import { Mark } from "@/components/site/mark";
 import { Card, CardContent } from "@/components/ui/card";
 import { adminApi, type ClientDto, type ProjectDto, type TeamUserOption } from "./api";
-import { AdminIntro, AdminWipe } from "./components/admin-chrome";
+import { AdminIntro } from "./components/admin-chrome";
 import { DashboardShell } from "./components/dashboard-shell";
 import { GlobalSearchDropdown } from "./components/global-search";
+import {
+  SCREEN_TRANSITION_CONFIG,
+  ScreenTransitionContent,
+  ScreenTransitionOverlay,
+  type TransitionPhase,
+} from "./components/screen-transition";
 import { KitLoadingBlock } from "./components/state-panels";
 import { UndoToast, type UndoToastItem } from "./components/undo-toast";
 import {
@@ -29,13 +35,52 @@ import {
 } from "./screens/change-password-screen";
 import { LoginScreen } from "./screens/login-screen";
 
-// Lazy-load each screen so its code only downloads when opened.
-const HomeScreen = lazy(() => import("./screens/home-screen"));
-const ClientsScreen = lazy(() => import("./screens/clients-screen"));
-const ProjectsScreen = lazy(() => import("./screens/projects-screen"));
-const TasksScreen = lazy(() => import("./screens/tasks-screen"));
-const MeetingsScreen = lazy(() => import("./screens/meetings-screen"));
-const MoneyScreen = lazy(() => import("./screens/money-screen"));
+// Screen module loaders — cached so hover/touch prefetch guarantees instant swaps.
+const SCREEN_LOADERS: Record<
+  AdminRoute,
+  () => Promise<{ default: React.ComponentType }>
+> = {
+  home: () => import("./screens/home-screen"),
+  clients: () => import("./screens/clients-screen"),
+  projects: () => import("./screens/projects-screen"),
+  tasks: () => import("./screens/tasks-screen"),
+  meetings: () => import("./screens/meetings-screen"),
+  money: () => import("./screens/money-screen"),
+};
+
+const screenLoadPromises = new Map<
+  AdminRoute,
+  Promise<{ default: React.ComponentType }>
+>();
+
+function preloadScreen(route: AdminRoute): Promise<{ default: React.ComponentType }> {
+  let promise = screenLoadPromises.get(route);
+  if (!promise) {
+    promise = SCREEN_LOADERS[route]();
+    promise.catch(() => {
+      // Allow retrying on failure.
+      screenLoadPromises.delete(route);
+    });
+    screenLoadPromises.set(route, promise);
+  }
+  return promise;
+}
+
+// Lazy-load each screen so its code only downloads when opened (or prefetched).
+const HomeScreen = lazy(() => preloadScreen("home"));
+const ClientsScreen = lazy(() => preloadScreen("clients"));
+const ProjectsScreen = lazy(() => preloadScreen("projects"));
+const TasksScreen = lazy(() => preloadScreen("tasks"));
+const MeetingsScreen = lazy(() => preloadScreen("meetings"));
+const MoneyScreen = lazy(() => preloadScreen("money"));
+
+function prefersReducedMotion(): boolean {
+  return (
+    typeof window !== "undefined" &&
+    typeof window.matchMedia === "function" &&
+    window.matchMedia("(prefers-reduced-motion: reduce)").matches
+  );
+}
 
 // Dev-only component kit route (/admin#kit). Excluded from production builds.
 const DevKitScreen = import.meta.env.DEV
@@ -68,10 +113,25 @@ export default function AdminApp() {
   const [isKit, setIsKit] = useState(
     () => import.meta.env.DEV && window.location.hash === "#kit",
   );
-  const [route, setRoute] = useState<AdminRoute>(() =>
+  // activeRoute updates immediately for side menu & top bar.
+  // renderedRoute swaps ONLY while the content area is fully covered.
+  const [activeRoute, setActiveRoute] = useState<AdminRoute>(() =>
     readAdminRoute(window.location.hash),
   );
-  const [wipeKey, setWipeKey] = useState(0);
+  const [renderedRoute, setRenderedRoute] = useState<AdminRoute>(() =>
+    readAdminRoute(window.location.hash),
+  );
+  const [transitionPhase, setTransitionPhase] = useState<TransitionPhase>("idle");
+  const phaseRef = useRef<TransitionPhase>("idle");
+  phaseRef.current = transitionPhase;
+  const activeRouteRef = useRef<AdminRoute>(activeRoute);
+  activeRouteRef.current = activeRoute;
+  const targetRouteRef = useRef<AdminRoute>(activeRoute);
+  const transitionGenRef = useRef(0);
+  const coverTimerRef = useRef<number | null>(null);
+  const revealTimerRef = useRef<number | null>(null);
+  const rafRef = useRef<number | null>(null);
+
   const [searchQuery, setSearchQuery] = useState("");
   const [passwordOpen, setPasswordOpen] = useState(false);
   const [banner, setBanner] = useState<string | null>(null);
@@ -87,17 +147,174 @@ export default function AdminApp() {
   const undoCounterRef = useRef(1);
   const [undoItem, setUndoItem] = useState<UndoTarget | null>(null);
 
-  const navigate = useCallback((next: AdminRoute) => {
-    setRoute((prev) => {
-      if (prev === next) return prev;
-      setWipeKey((k) => k + 1);
-      return next;
-    });
-    const nextHash = `#${next}`;
-    if (window.location.hash !== nextHash) {
-      window.location.hash = nextHash;
+  const clearTransitionTimers = useCallback(() => {
+    if (coverTimerRef.current !== null) {
+      window.clearTimeout(coverTimerRef.current);
+      coverTimerRef.current = null;
+    }
+    if (revealTimerRef.current !== null) {
+      window.clearTimeout(revealTimerRef.current);
+      revealTimerRef.current = null;
+    }
+    if (rafRef.current !== null) {
+      window.cancelAnimationFrame(rafRef.current);
+      rafRef.current = null;
     }
   }, []);
+
+  useEffect(() => () => clearTransitionTimers(), [clearTransitionTimers]);
+
+  const finishSwapAndReveal = useCallback(
+    async (gen: number) => {
+      const target = targetRouteRef.current;
+      const startedHoldAt = performance.now();
+      // Wait for the lazy chunk if it is not yet loaded — never reveal a blank screen.
+      try {
+        await preloadScreen(target);
+      } catch {
+        // Let React surface error gracefully if chunk genuinely failed.
+      }
+      if (transitionGenRef.current !== gen) return;
+
+      // Keep the white Inlay mark calmly visible for a brief moment if the chunk was already cached.
+      const elapsed = performance.now() - startedHoldAt;
+      const remainingHold = Math.max(0, SCREEN_TRANSITION_CONFIG.markHoldMs - elapsed);
+      if (remainingHold > 0) {
+        await new Promise<void>((resolve) => {
+          coverTimerRef.current = window.setTimeout(() => {
+            coverTimerRef.current = null;
+            resolve();
+          }, remainingHold);
+        });
+        if (transitionGenRef.current !== gen) return;
+      }
+
+      // If user clicked another item while awaiting the chunk, load the latest one first.
+      if (targetRouteRef.current !== target) {
+        void finishSwapAndReveal(gen);
+        return;
+      }
+
+      setRenderedRoute(target);
+      try {
+        window.scrollTo({ top: 0, behavior: "instant" as ScrollBehavior });
+      } catch {
+        window.scrollTo(0, 0);
+      }
+
+      // Give React two animation frames to paint the new screen under the opaque cover.
+      rafRef.current = window.requestAnimationFrame(() => {
+        if (transitionGenRef.current !== gen) return;
+        rafRef.current = window.requestAnimationFrame(() => {
+          if (transitionGenRef.current !== gen) return;
+          setTransitionPhase("revealing");
+          revealTimerRef.current = window.setTimeout(() => {
+            if (transitionGenRef.current !== gen) return;
+            setTransitionPhase("idle");
+            revealTimerRef.current = null;
+          }, SCREEN_TRANSITION_CONFIG.revealMs);
+        });
+      });
+    },
+    [],
+  );
+
+  const startTransitionTo = useCallback(
+    (next: AdminRoute, updateHash: boolean) => {
+      // Do not animate when clicking the screen the user is already on.
+      if (next === activeRouteRef.current && phaseRef.current === "idle") {
+        return;
+      }
+
+      // Always switch the active nav highlight & breadcrumb immediately.
+      setActiveRoute(next);
+      activeRouteRef.current = next;
+      targetRouteRef.current = next;
+      void preloadScreen(next);
+
+      if (updateHash) {
+        const nextHash = `#${next}`;
+        if (window.location.hash !== nextHash) {
+          window.location.hash = nextHash;
+        }
+      }
+
+      // Reduced motion: simple 150 ms opacity fade.
+      if (prefersReducedMotion()) {
+        clearTransitionTimers();
+        const gen = ++transitionGenRef.current;
+        setTransitionPhase("reduced_out");
+        coverTimerRef.current = window.setTimeout(async () => {
+          if (transitionGenRef.current !== gen) return;
+          try {
+            await preloadScreen(targetRouteRef.current);
+          } catch {}
+          if (transitionGenRef.current !== gen) return;
+          setRenderedRoute(targetRouteRef.current);
+          window.scrollTo(0, 0);
+          rafRef.current = window.requestAnimationFrame(() => {
+            if (transitionGenRef.current !== gen) return;
+            setTransitionPhase("reduced_in");
+            revealTimerRef.current = window.setTimeout(() => {
+              if (transitionGenRef.current !== gen) return;
+              setTransitionPhase("idle");
+            }, SCREEN_TRANSITION_CONFIG.reducedFadeMs);
+          });
+        }, SCREEN_TRANSITION_CONFIG.reducedFadeMs);
+        return;
+      }
+
+      const currentPhase = phaseRef.current;
+
+      // Fast click while already covering or covered: retarget smoothly without restarting!
+      if (
+        currentPhase === "mount_cover" ||
+        currentPhase === "covering" ||
+        currentPhase === "covered"
+      ) {
+        return;
+      }
+
+      clearTransitionTimers();
+      const gen = ++transitionGenRef.current;
+
+      // Fast click while revealing: smoothly reverse back to covered (no blink/reset).
+      if (currentPhase === "revealing") {
+        setTransitionPhase("covering");
+        coverTimerRef.current = window.setTimeout(() => {
+          if (transitionGenRef.current !== gen) return;
+          setTransitionPhase("covered");
+          coverTimerRef.current = null;
+          void finishSwapAndReveal(gen);
+        }, SCREEN_TRANSITION_CONFIG.coverMs);
+        return;
+      }
+
+      // Normal transition from idle: mount at 0% clip-path for 1 frame, then grow to 155%.
+      setTransitionPhase("mount_cover");
+      rafRef.current = window.requestAnimationFrame(() => {
+        if (transitionGenRef.current !== gen) return;
+        rafRef.current = window.requestAnimationFrame(() => {
+          if (transitionGenRef.current !== gen) return;
+          setTransitionPhase("covering");
+          coverTimerRef.current = window.setTimeout(() => {
+            if (transitionGenRef.current !== gen) return;
+            setTransitionPhase("covered");
+            coverTimerRef.current = null;
+            void finishSwapAndReveal(gen);
+          }, SCREEN_TRANSITION_CONFIG.coverMs);
+        });
+      });
+    },
+    [clearTransitionTimers, finishSwapAndReveal],
+  );
+
+  const navigate = useCallback(
+    (next: AdminRoute) => {
+      startTransitionTo(next, true);
+    },
+    [startTransitionTo],
+  );
 
   const clearPrivateState = useCallback(() => {
     setPasswordOpen(false);
@@ -113,11 +330,13 @@ export default function AdminApp() {
   }, []);
 
   const handleSessionExpired = useCallback(() => {
-    setPendingRoute(route);
+    setPendingRoute(activeRouteRef.current);
+    clearTransitionTimers();
+    setTransitionPhase("idle");
     clearPrivateState();
     setSessionMessage("Your session ended. Log in again to continue.");
     setAuthStatus("signed_out");
-  }, [route, clearPrivateState]);
+  }, [clearPrivateState, clearTransitionTimers]);
 
   const refreshLookups = useCallback(async () => {
     const [uRes, cRes, pRes, eRes] = await Promise.all([
@@ -205,15 +424,13 @@ export default function AdminApp() {
       }
       setIsKit(false);
       const next = readAdminRoute(window.location.hash);
-      setRoute((prev) => {
-        if (prev === next) return prev;
-        setWipeKey((k) => k + 1);
-        return next;
-      });
+      if (next !== activeRouteRef.current) {
+        startTransitionTo(next, false);
+      }
     };
     window.addEventListener("hashchange", onHashChange);
     return () => window.removeEventListener("hashchange", onHashChange);
-  }, []);
+  }, [startTransitionTo]);
 
   useEffect(() => {
     if (!passwordOpen) return;
@@ -304,11 +521,13 @@ export default function AdminApp() {
       setSessionMessage(null);
       setAuthStatus("signed_in");
       if (pendingRoute) {
-        setRoute(pendingRoute);
+        setActiveRoute(pendingRoute);
+        setRenderedRoute(pendingRoute);
         window.location.hash = `#${pendingRoute}`;
         setPendingRoute(null);
       } else if (!window.location.hash || window.location.hash === "#kit") {
-        setRoute("home");
+        setActiveRoute("home");
+        setRenderedRoute("home");
         window.location.hash = "#home";
       }
     },
@@ -414,9 +633,8 @@ export default function AdminApp() {
   return (
     <WorkspaceProvider value={workspaceValue}>
       <AdminIntro />
-      <AdminWipe transitionKey={wipeKey} />
       <DashboardShell
-        route={route}
+        route={activeRoute}
         badgeCounts={{ clients: newEnquiriesCount }}
         user={{
           initials: getInitials(user.name),
@@ -425,6 +643,10 @@ export default function AdminApp() {
         }}
         searchQuery={searchQuery}
         onSearchChange={setSearchQuery}
+        onPrefetchRoute={(target) => {
+          void preloadScreen(target);
+        }}
+        contentOverlay={<ScreenTransitionOverlay phase={transitionPhase} />}
         searchResultsSlot={
           <GlobalSearchDropdown
             query={searchQuery}
@@ -459,14 +681,16 @@ export default function AdminApp() {
           </div>
         ) : null}
 
-        <Suspense fallback={<ScreenFallback label={route} />}>
-          {route === "home" ? <HomeScreen /> : null}
-          {route === "clients" ? <ClientsScreen /> : null}
-          {route === "projects" ? <ProjectsScreen /> : null}
-          {route === "tasks" ? <TasksScreen /> : null}
-          {route === "meetings" ? <MeetingsScreen /> : null}
-          {route === "money" ? <MoneyScreen /> : null}
-        </Suspense>
+        <ScreenTransitionContent phase={transitionPhase}>
+          <Suspense fallback={<ScreenFallback label={renderedRoute} />}>
+            {renderedRoute === "home" ? <HomeScreen /> : null}
+            {renderedRoute === "clients" ? <ClientsScreen /> : null}
+            {renderedRoute === "projects" ? <ProjectsScreen /> : null}
+            {renderedRoute === "tasks" ? <TasksScreen /> : null}
+            {renderedRoute === "meetings" ? <MeetingsScreen /> : null}
+            {renderedRoute === "money" ? <MoneyScreen /> : null}
+          </Suspense>
+        </ScreenTransitionContent>
       </DashboardShell>
 
       <UndoToast

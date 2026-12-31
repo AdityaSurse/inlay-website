@@ -74,17 +74,3 @@ export function AdminIntro() {
     </motion.div>
   );
 }
-
-/** Non-blocking quarter-circle wipe under 300 ms when changing screens. */
-export function AdminWipe({ transitionKey }: { transitionKey: number }) {
-  const reduce = useReducedMotion();
-  if (reduce || transitionKey === 0) return null;
-
-  return (
-    <div
-      key={transitionKey}
-      aria-hidden="true"
-      className="admin-wipe-overlay pointer-events-none fixed inset-0 z-[90] bg-black"
-    />
-  );
-}

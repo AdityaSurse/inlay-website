@@ -55,30 +55,7 @@
   font-size: 0.95rem;
 }
 
-@keyframes admin-wipe {
-  0% {
-    opacity: 0.95;
-    clip-path: circle(0% at 100% 0%);
-  }
-  45% {
-    opacity: 0.95;
-    clip-path: circle(145% at 100% 0%);
-  }
-  100% {
-    opacity: 0;
-    clip-path: circle(145% at 100% 0%);
-  }
-}
-
-.admin-wipe-overlay {
-  animation: admin-wipe 260ms cubic-bezier(0.76, 0, 0.24, 1) forwards;
-}
-
 @media (prefers-reduced-motion: reduce) {
-  .admin-wipe-overlay {
-    animation: none !important;
-    display: none !important;
-  }
   .admin-skeleton {
     animation: none !important;
   }

@@ -71,8 +71,10 @@ interface DashboardShellProps {
   badgeCounts?: Partial<Record<AdminRoute, number>>;
   searchQuery: string;
   searchResultsSlot?: ReactNode;
+  contentOverlay?: ReactNode;
   onSearchChange: (value: string) => void;
   onNavigate: (route: AdminRoute) => void;
+  onPrefetchRoute?: (route: AdminRoute) => void;
   onPrimaryAction: (route: AdminRoute) => void;
   onChangePassword: () => void;
   onLogout: () => void;
@@ -86,8 +88,10 @@ export function DashboardShell({
   badgeCounts,
   searchQuery,
   searchResultsSlot,
+  contentOverlay,
   onSearchChange,
   onNavigate,
+  onPrefetchRoute,
   onPrimaryAction,
   onChangePassword,
   onLogout,
@@ -180,6 +184,9 @@ export function DashboardShell({
                 <li key={item.id}>
                   <a
                     href={item.href}
+                    onPointerEnter={() => onPrefetchRoute?.(item.id)}
+                    onTouchStart={() => onPrefetchRoute?.(item.id)}
+                    onFocus={() => onPrefetchRoute?.(item.id)}
                     onClick={(e) => {
                       e.preventDefault();
                       handleSelectRoute(item.id);
@@ -378,9 +385,12 @@ export function DashboardShell({
           </div>
         </header>
 
-        <main className="min-w-0 flex-1 px-4 py-6 sm:px-6 sm:py-8 lg:px-8 lg:py-10">
-          {children}
-        </main>
+        <div className="relative flex min-w-0 flex-1 flex-col">
+          {contentOverlay}
+          <main className="min-w-0 flex-1 px-4 py-6 sm:px-6 sm:py-8 lg:px-8 lg:py-10">
+            {children}
+          </main>
+        </div>
       </div>
 
       {/* Full-screen black mobile menu (styled like ImmersiveFullscreenNav) */}
@@ -434,6 +444,9 @@ export function DashboardShell({
                   <a
                     key={item.id}
                     href={item.href}
+                    onPointerEnter={() => onPrefetchRoute?.(item.id)}
+                    onTouchStart={() => onPrefetchRoute?.(item.id)}
+                    onFocus={() => onPrefetchRoute?.(item.id)}
                     onClick={(e) => {
                       e.preventDefault();
                       handleSelectRoute(item.id);
