@@ -80,6 +80,7 @@ export default function AdminApp() {
   const [teamUsers, setTeamUsers] = useState<TeamUserOption[]>([]);
   const [clients, setClients] = useState<ClientDto[]>([]);
   const [projects, setProjects] = useState<ProjectDto[]>([]);
+  const [newEnquiriesCount, setNewEnquiriesCount] = useState(0);
   const [refreshTick, setRefreshTick] = useState(0);
   const [intent, setIntent] = useState<ScreenIntent | null>(null);
   const intentCounterRef = useRef(1);
@@ -108,15 +109,17 @@ export default function AdminApp() {
   }, [route]);
 
   const refreshLookups = useCallback(async () => {
-    const [uRes, cRes, pRes] = await Promise.all([
+    const [uRes, cRes, pRes, eRes] = await Promise.all([
       adminApi.users.list(),
       adminApi.clients.list({ pageSize: 50, sortBy: "business_name", sortDir: "asc" }),
       adminApi.projects.list({ pageSize: 50, sortBy: "name", sortDir: "asc" }),
+      adminApi.enquiries.list(),
     ]);
     if (
       (!uRes.ok && uRes.status === 401) ||
       (!cRes.ok && cRes.status === 401) ||
-      (!pRes.ok && pRes.status === 401)
+      (!pRes.ok && pRes.status === 401) ||
+      (!eRes.ok && eRes.status === 401)
     ) {
       handleSessionExpired();
       return;
@@ -124,6 +127,7 @@ export default function AdminApp() {
     if (uRes.ok) setTeamUsers(uRes.data.items);
     if (cRes.ok) setClients(cRes.data.items);
     if (pRes.ok) setProjects(pRes.data.items);
+    if (eRes.ok) setNewEnquiriesCount(eRes.data.count);
   }, [handleSessionExpired]);
 
   const bumpRefresh = useCallback(() => {
@@ -406,6 +410,7 @@ export default function AdminApp() {
       <AdminWipe transitionKey={wipeKey} />
       <DashboardShell
         route={route}
+        badgeCounts={{ clients: newEnquiriesCount }}
         user={{
           initials: getInitials(user.name),
           name: user.name,

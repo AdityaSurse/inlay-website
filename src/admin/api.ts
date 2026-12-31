@@ -141,6 +141,23 @@ export interface HomeSummaryDto {
   recent_activity: ActivityDto[];
 }
 
+export interface AdminEnquiryDto {
+  id: string;
+  created_at: string;
+  name: string;
+  email: string;
+  message: string;
+  status: "new" | "contacted" | "won" | "lost" | "spam";
+  matching_client: {
+    id: string;
+    business_name: string;
+    contact_person: string | null;
+    email: string | null;
+    stage: ClientDto["stage"];
+    updated_at: string;
+  } | null;
+}
+
 export interface SearchDto {
   ok: true;
   query: string;
@@ -293,6 +310,50 @@ export const adminApi = {
     apiFetch<SearchDto>(`/api/admin/search${buildQuery({ q })}`, {
       method: "GET",
     }),
+  enquiries: {
+    list: () =>
+      apiFetch<{ ok: true; items: AdminEnquiryDto[]; count: number }>(
+        "/api/admin/enquiries",
+        { method: "GET" },
+      ),
+    convert: (
+      id: string,
+      payload: {
+        business_name: string;
+        contact_person?: string | null;
+        phone?: string | null;
+        email?: string | null;
+        owner_id?: string | null;
+        next_follow_up?: string | null;
+        notes?: string | null;
+      },
+    ) =>
+      apiFetch<{ ok: true; item: ClientDto }, ClientDto | null>(
+        `/api/admin/enquiries/${id}/convert`,
+        {
+          method: "POST",
+          body: JSON.stringify(payload),
+        },
+      ),
+    appendNote: (id: string, clientId: string) =>
+      apiFetch<{ ok: true; item: ClientDto }>(
+        `/api/admin/enquiries/${id}/append-note`,
+        {
+          method: "POST",
+          body: JSON.stringify({ client_id: clientId }),
+        },
+      ),
+    markSpam: (id: string) =>
+      apiFetch<{ ok: true; id: string; status: "spam" }>(
+        `/api/admin/enquiries/${id}/spam`,
+        { method: "POST", body: JSON.stringify({}) },
+      ),
+    markHandled: (id: string) =>
+      apiFetch<{ ok: true; id: string; status: "contacted" }>(
+        `/api/admin/enquiries/${id}/handled`,
+        { method: "POST", body: JSON.stringify({}) },
+      ),
+  },
   clients: makeResourceApi<ClientDto>("clients"),
   projects: makeResourceApi<ProjectDto>("projects"),
   tasks: makeResourceApi<TaskDto>("tasks"),

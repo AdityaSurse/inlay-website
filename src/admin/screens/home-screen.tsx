@@ -1,14 +1,20 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 import { ArrowRight, Check } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Field, FieldLabel } from "@/components/ui/field";
+import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
 import {
   adminApi,
+  type AdminEnquiryDto,
   type ClientDto,
   type HomeSummaryDto,
   type PaymentDto,
   type TaskDto,
 } from "../api";
 import { EventCard } from "../components/event-card";
+import { RecordDrawer } from "../components/record-drawer";
 import {
   KitEmptyPanel,
   KitErrorPanel,
@@ -20,11 +26,14 @@ import {
   dateKeyToIstDisplay,
   findOverlappingEventIds,
   formatInr,
+  formatIstDate,
+  formatIstTime,
   getIstDateKey,
 } from "../lib/format";
 import type { MeetingEvent, StatCardDatum } from "../lib/ui-types";
 import {
   CLIENT_STAGE_LABELS,
+  emptyToNull,
   firstName,
   formatDateKey,
 } from "../lib/workspace-helpers";
@@ -37,22 +46,38 @@ export default function HomeScreen() {
     refreshTick,
     onUnauthorized,
     navigateWithIntent,
+    refreshLookups,
     bumpRefresh,
     showBanner,
   } = useWorkspace();
 
   const [home, setHome] = useState<HomeSummaryDto | null>(null);
+  const [enquiries, setEnquiries] = useState<AdminEnquiryDto[]>([]);
   const [myWeekTasks, setMyWeekTasks] = useState<TaskDto[]>([]);
   const [overduePayments, setOverduePayments] = useState<PaymentDto[]>([]);
   const [followUps, setFollowUps] = useState<ClientDto[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [togglingId, setTogglingId] = useState<string | null>(null);
+  const [enquiryActionId, setEnquiryActionId] = useState<string | null>(null);
+
+  // Convert-to-client drawer state
+  const [convertTarget, setConvertTarget] = useState<AdminEnquiryDto | null>(null);
+  const [convertBusiness, setConvertBusiness] = useState("");
+  const [convertContact, setConvertContact] = useState("");
+  const [convertEmail, setConvertEmail] = useState("");
+  const [convertPhone, setConvertPhone] = useState("");
+  const [convertOwner, setConvertOwner] = useState("");
+  const [convertFollowUp, setConvertFollowUp] = useState("");
+  const [convertNotes, setConvertNotes] = useState("");
+  const [convertError, setConvertError] = useState<string | null>(null);
+  const [converting, setConverting] = useState(false);
 
   const loadHome = useCallback(async () => {
     setError(null);
-    const [homeRes, tasksRes, overdueRes, clientsRes] = await Promise.all([
+    const [homeRes, enqRes, tasksRes, overdueRes, clientsRes] = await Promise.all([
       adminApi.home.get(),
+      adminApi.enquiries.list(),
       adminApi.tasks.list({
         owner_id: currentUser.id,
         pageSize: 50,
@@ -75,6 +100,7 @@ export default function HomeScreen() {
 
     if (
       (!homeRes.ok && homeRes.status === 401) ||
+      (!enqRes.ok && enqRes.status === 401) ||
       (!tasksRes.ok && tasksRes.status === 401) ||
       (!overdueRes.ok && overdueRes.status === 401) ||
       (!clientsRes.ok && clientsRes.status === 401)
@@ -90,6 +116,7 @@ export default function HomeScreen() {
     }
 
     setHome(homeRes.data);
+    if (enqRes.ok) setEnquiries(enqRes.data.items);
     if (tasksRes.ok) setMyWeekTasks(tasksRes.data.items);
     if (overdueRes.ok) setOverduePayments(overdueRes.data.items);
     if (clientsRes.ok) {
@@ -255,6 +282,98 @@ export default function HomeScreen() {
     bumpRefresh();
   };
 
+  const openConvertDrawer = (enq: AdminEnquiryDto) => {
+    setConvertTarget(enq);
+    setConvertBusiness(enq.name);
+    setConvertContact(enq.name);
+    setConvertEmail(enq.email);
+    setConvertPhone("");
+    setConvertOwner(currentUser.id);
+    setConvertFollowUp(todayKey);
+    setConvertNotes(enq.message);
+    setConvertError(null);
+  };
+
+  const handleConvertSubmit = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!convertTarget) return;
+    if (!convertBusiness.trim()) {
+      setConvertError("Business name is required.");
+      return;
+    }
+    setConverting(true);
+    setConvertError(null);
+    const res = await adminApi.enquiries.convert(convertTarget.id, {
+      business_name: convertBusiness.trim(),
+      contact_person: emptyToNull(convertContact),
+      email: emptyToNull(convertEmail),
+      phone: emptyToNull(convertPhone),
+      owner_id: convertOwner || null,
+      next_follow_up: convertFollowUp || null,
+      notes: emptyToNull(convertNotes),
+    });
+    setConverting(false);
+
+    if (!res.ok) {
+      if (res.status === 401) return onUnauthorized();
+      if (res.status === 409) {
+        setConvertTarget(null);
+        showBanner(res.message);
+        await refreshLookups();
+        bumpRefresh();
+        return;
+      }
+      setConvertError(res.message);
+      return;
+    }
+
+    const created = res.data.item;
+    setConvertTarget(null);
+    setEnquiries((prev) => prev.filter((item) => item.id !== convertTarget.id));
+    await refreshLookups();
+    bumpRefresh();
+    showBanner(`Added "${created.business_name}" as a client.`);
+  };
+
+  const handleAppendToExisting = async (enq: AdminEnquiryDto) => {
+    if (!enq.matching_client) return;
+    setEnquiryActionId(enq.id);
+    const res = await adminApi.enquiries.appendNote(enq.id, enq.matching_client.id);
+    setEnquiryActionId(null);
+    if (!res.ok) {
+      if (res.status === 401) return onUnauthorized();
+      showBanner(res.message);
+      await refreshLookups();
+      bumpRefresh();
+      return;
+    }
+    setEnquiries((prev) => prev.filter((item) => item.id !== enq.id));
+    await refreshLookups();
+    bumpRefresh();
+    showBanner(`Added message to "${enq.matching_client.business_name}" notes.`);
+  };
+
+  const handleEnquiryStatus = async (
+    enq: AdminEnquiryDto,
+    action: "spam" | "handled",
+  ) => {
+    setEnquiryActionId(enq.id);
+    const res =
+      action === "spam"
+        ? await adminApi.enquiries.markSpam(enq.id)
+        : await adminApi.enquiries.markHandled(enq.id);
+    setEnquiryActionId(null);
+    if (!res.ok) {
+      if (res.status === 401) return onUnauthorized();
+      showBanner(res.message);
+      return;
+    }
+    setEnquiries((prev) => prev.filter((item) => item.id !== enq.id));
+    await refreshLookups();
+    bumpRefresh();
+    showBanner(action === "spam" ? "Marked as spam." : "Marked as handled.");
+  };
+
   return (
     <div className="mx-auto flex w-full max-w-6xl flex-col gap-8">
       {/* Greeting */}
@@ -283,6 +402,126 @@ export default function HomeScreen() {
           void loadHome();
         }}
       />
+
+      {/* New from the website */}
+      <section
+        aria-label="New from the website"
+        className="admin-panel flex flex-col gap-4 p-5"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="text-lg font-extrabold tracking-tight">
+              New from the website
+            </h2>
+            <p className="text-xs text-muted-foreground">
+              {enquiries.length} new live enquir{enquiries.length === 1 ? "y" : "ies"} awaiting review (production only)
+            </p>
+          </div>
+          {enquiries.length > 0 ? (
+            <span className="border-2 border-foreground bg-foreground px-2.5 py-0.5 text-xs font-extrabold tabular-nums text-background">
+              {enquiries.length} new
+            </span>
+          ) : null}
+        </div>
+
+        {loading ? (
+          <KitLoadingBlock label="Loading website enquiries" rows={2} />
+        ) : error ? (
+          <KitErrorPanel message={error} onRetry={() => void loadHome()} />
+        ) : enquiries.length === 0 ? (
+          <KitEmptyPanel
+            title="Inbox clear"
+            description="No new website enquiries waiting right now."
+          />
+        ) : (
+          <ul className="divide-y divide-border" role="list">
+            {enquiries.map((enq) => {
+              const busy = enquiryActionId === enq.id;
+              return (
+                <li key={enq.id} className="flex flex-col gap-3 py-4 first:pt-1 last:pb-1">
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <p className="break-words text-sm font-extrabold text-foreground">
+                        {enq.name}
+                      </p>
+                      <p className="break-words text-xs font-medium text-muted-foreground">
+                        {enq.email}
+                      </p>
+                    </div>
+                    <p className="shrink-0 whitespace-nowrap text-xs font-semibold text-muted-foreground tabular-nums">
+                      {formatIstDate(enq.created_at)} · {formatIstTime(enq.created_at)} IST
+                    </p>
+                  </div>
+
+                  {/* Strictly plain text — never HTML, never auto-linked */}
+                  <p className="whitespace-pre-wrap break-words border border-border bg-muted/40 p-3 text-sm text-foreground">
+                    {enq.message}
+                  </p>
+
+                  {enq.matching_client ? (
+                    <div className="flex flex-col gap-2 border-2 border-foreground bg-muted p-3 sm:flex-row sm:items-center sm:justify-between">
+                      <p className="min-w-0 break-words text-xs font-bold text-foreground">
+                        Existing client matches this email:{" "}
+                        <span>{enq.matching_client.business_name}</span>
+                      </p>
+                      <div className="flex shrink-0 flex-wrap gap-2">
+                        <Button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => void handleAppendToExisting(enq)}
+                          className="admin-btn-compact"
+                        >
+                          Add message to notes
+                        </Button>
+                        <Button
+                          type="button"
+                          onClick={() =>
+                            navigateWithIntent({
+                              route: "clients",
+                              kind: "open",
+                              entityId: enq.matching_client!.id,
+                            })
+                          }
+                          className="btn-line admin-btn-compact"
+                        >
+                          View client
+                        </Button>
+                      </div>
+                    </div>
+                  ) : null}
+
+                  <div className="flex flex-wrap gap-2">
+                    <Button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => openConvertDrawer(enq)}
+                      className="admin-btn-compact"
+                    >
+                      Add as client
+                    </Button>
+                    <Button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => void handleEnquiryStatus(enq, "handled")}
+                      className="btn-line admin-btn-compact"
+                    >
+                      Mark handled
+                    </Button>
+                    <Button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => void handleEnquiryStatus(enq, "spam")}
+                      className="btn-line admin-btn-compact"
+                    >
+                      Mark as spam
+                    </Button>
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </section>
 
       {/* Primary today grid */}
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
@@ -595,6 +834,138 @@ export default function HomeScreen() {
           </ul>
         )}
       </section>
+
+      {/* Convert website enquiry to client */}
+      <RecordDrawer
+        open={Boolean(convertTarget)}
+        eyebrow="Website enquiry"
+        title="Add as client"
+        subtitle={
+          convertTarget
+            ? `From ${convertTarget.name} · ${formatIstDate(convertTarget.created_at)}`
+            : undefined
+        }
+        onClose={() => setConvertTarget(null)}
+        footer={
+          <>
+            <Button
+              type="button"
+              disabled={converting}
+              onClick={() => setConvertTarget(null)}
+              className="btn-line admin-btn-compact"
+            >
+              Cancel
+            </Button>
+            <Button
+              type="submit"
+              form="convert-enquiry-form"
+              loading={converting}
+              className="admin-btn-compact"
+            >
+              Save client
+            </Button>
+          </>
+        }
+      >
+        <form
+          id="convert-enquiry-form"
+          onSubmit={(e) => void handleConvertSubmit(e)}
+          className="flex flex-col gap-4"
+        >
+          {convertError ? (
+            <p role="alert" className="border-2 border-foreground bg-muted p-3 text-sm font-semibold">
+              {convertError}
+            </p>
+          ) : null}
+
+          <div className="flex flex-wrap gap-2 text-xs font-bold">
+            <span className="border border-foreground bg-muted px-2.5 py-1">
+              Source: Website
+            </span>
+            <span className="border border-foreground bg-muted px-2.5 py-1">
+              Stage: New
+            </span>
+          </div>
+
+          <Field>
+            <FieldLabel htmlFor="conv-business">Business name *</FieldLabel>
+            <Input
+              id="conv-business"
+              required
+              value={convertBusiness}
+              onChange={(e) => setConvertBusiness(e.target.value)}
+            />
+          </Field>
+
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <Field>
+              <FieldLabel htmlFor="conv-contact">Contact person</FieldLabel>
+              <Input
+                id="conv-contact"
+                value={convertContact}
+                onChange={(e) => setConvertContact(e.target.value)}
+              />
+            </Field>
+            <Field>
+              <FieldLabel htmlFor="conv-phone">Phone</FieldLabel>
+              <Input
+                id="conv-phone"
+                type="tel"
+                value={convertPhone}
+                onChange={(e) => setConvertPhone(e.target.value)}
+              />
+            </Field>
+          </div>
+
+          <Field>
+            <FieldLabel htmlFor="conv-email">Email</FieldLabel>
+            <Input
+              id="conv-email"
+              type="email"
+              value={convertEmail}
+              onChange={(e) => setConvertEmail(e.target.value)}
+            />
+          </Field>
+
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <Field>
+              <FieldLabel htmlFor="conv-owner">Owner</FieldLabel>
+              <select
+                id="conv-owner"
+                value={convertOwner}
+                onChange={(e) => setConvertOwner(e.target.value)}
+                className="field h-13 px-3 text-base"
+              >
+                <option value="">Unassigned</option>
+                {teamUsers.map((u) => (
+                  <option key={u.id} value={u.id}>
+                    {u.name}
+                  </option>
+                ))}
+              </select>
+            </Field>
+            <Field>
+              <FieldLabel htmlFor="conv-followup">Next follow-up</FieldLabel>
+              <Input
+                id="conv-followup"
+                type="date"
+                value={convertFollowUp}
+                onChange={(e) => setConvertFollowUp(e.target.value)}
+              />
+            </Field>
+          </div>
+
+          <Field>
+            <FieldLabel htmlFor="conv-notes">Notes</FieldLabel>
+            <Textarea
+              id="conv-notes"
+              rows={5}
+              value={convertNotes}
+              onChange={(e) => setConvertNotes(e.target.value)}
+            />
+          </Field>
+        </form>
+      </RecordDrawer>
     </div>
   );
 }

@@ -11,6 +11,11 @@ import {
 } from "./data-repo.js";
 import { dispatchAdminDataRoute } from "./data-routes.js";
 import {
+  createNeonAdminEnquiriesRepository,
+  type AdminEnquiriesRepository,
+} from "./enquiries-admin-repo.js";
+import { dispatchAdminEnquiriesRoute } from "./enquiries-admin-routes.js";
+import {
   consumeDummyPasswordCheck,
   hashPassword,
   validateNewPassword,
@@ -70,6 +75,7 @@ export type AdminRouteHandler = (ctx: AdminRouteContext) => Promise<Response>;
 export interface AdminRouterDeps {
   repo?: AdminAuthRepository;
   dataRepo?: AdminDataRepository;
+  enquiriesRepo?: AdminEnquiriesRepository;
   env?: Record<string, string | undefined>;
   now?: () => number;
   dbTimeoutMs?: number;
@@ -488,6 +494,28 @@ export async function handleAdminRequest(
 
     const routeMethods = baseRoutes[path];
     if (!routeMethods) {
+      if (path === "/enquiries" || path.startsWith("/enquiries/")) {
+        const enquiriesRepo =
+          deps.enquiriesRepo ??
+          createNeonAdminEnquiriesRepository(
+            databaseUrl,
+            deps.dbTimeoutMs ?? ADMIN_DB_TIMEOUT_MS,
+          );
+        const enqResponse = await dispatchAdminEnquiriesRoute({
+          method: request.method,
+          path,
+          actorId: active.user.id,
+          nowMs,
+          enquiriesRepo,
+          readJson: () => readJsonBody(request),
+          json: adminJson,
+        });
+        if (enqResponse) {
+          status = enqResponse.status;
+          return enqResponse;
+        }
+      }
+
       const dataRepo =
         deps.dataRepo ??
         createNeonAdminDataRepository(
