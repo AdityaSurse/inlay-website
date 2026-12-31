@@ -6,6 +6,11 @@ import {
 } from "../contact-validation.js";
 import { extractClientIp } from "../enquiries-repo.js";
 import {
+  createNeonAdminDataRepository,
+  type AdminDataRepository,
+} from "./data-repo.js";
+import { dispatchAdminDataRoute } from "./data-routes.js";
+import {
   consumeDummyPasswordCheck,
   hashPassword,
   validateNewPassword,
@@ -64,6 +69,7 @@ export type AdminRouteHandler = (ctx: AdminRouteContext) => Promise<Response>;
 
 export interface AdminRouterDeps {
   repo?: AdminAuthRepository;
+  dataRepo?: AdminDataRepository;
   env?: Record<string, string | undefined>;
   now?: () => number;
   dbTimeoutMs?: number;
@@ -482,6 +488,27 @@ export async function handleAdminRequest(
 
     const routeMethods = baseRoutes[path];
     if (!routeMethods) {
+      const dataRepo =
+        deps.dataRepo ??
+        createNeonAdminDataRepository(
+          databaseUrl,
+          deps.dbTimeoutMs ?? ADMIN_DB_TIMEOUT_MS,
+        );
+      const dataResponse = await dispatchAdminDataRoute({
+        method: request.method,
+        path,
+        query,
+        actorId: active.user.id,
+        nowMs,
+        dataRepo,
+        readJson: () => readJsonBody(request),
+        json: adminJson,
+      });
+      if (dataResponse) {
+        status = dataResponse.status;
+        return dataResponse;
+      }
+
       status = 404;
       return adminJson(status, {
         ok: false,
