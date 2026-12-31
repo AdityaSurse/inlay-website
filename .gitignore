@@ -6,3 +6,4 @@ dist-single
 .env.local
 .env*.local
 .env*
+exports/

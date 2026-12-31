@@ -222,6 +222,10 @@ function formatSafeError(
     if (!secret) continue;
     message = message.replaceAll(secret, "[REDACTED]");
   }
+  message = message.replaceAll(
+    /[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/g,
+    "[EMAIL]",
+  );
   if (message.length > 240) message = `${message.slice(0, 240)}...`;
   return code ? { code, message } : { message };
 }
