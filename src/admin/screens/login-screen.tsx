@@ -12,6 +12,7 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Field, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { MagneticButton } from "@/components/ui/magnetic-button";
+import { loginRequest, type AuthUser } from "../lib/auth-api";
 
 const LazyFluidCursor = lazy(() =>
   import("@/components/ui/fancy-fluid-cursor").then((mod) => ({
@@ -29,13 +30,16 @@ function shouldShowDesktopFluid(): boolean {
 }
 
 interface LoginScreenProps {
-  onDevLogin: () => void;
+  onSuccess: (user: AuthUser) => void;
+  sessionMessage?: string | null;
 }
 
-export function LoginScreen({ onDevLogin }: LoginScreenProps) {
+export function LoginScreen({ onSuccess, sessionMessage }: LoginScreenProps) {
   const [showPassword, setShowPassword] = useState(false);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState<string | null>(null);
   const [showFluid, setShowFluid] = useState(false);
 
   useEffect(() => {
@@ -51,12 +55,28 @@ export function LoginScreen({ onDevLogin }: LoginScreenProps) {
     };
   }, []);
 
-  const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
+  const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    // Phase 2 preview only: real authentication arrives in Phase 5.
-    // In every deployed build, this button intentionally does nothing.
-    if (!import.meta.env.DEV) return;
-    onDevLogin();
+    if (pending) return;
+
+    const trimmedEmail = email.trim();
+    if (!trimmedEmail || !password) {
+      setError("Please enter your email and password.");
+      return;
+    }
+
+    setPending(true);
+    setError(null);
+    const result = await loginRequest(trimmedEmail, password);
+    setPending(false);
+
+    if (!result.ok) {
+      setError(result.message);
+      return;
+    }
+
+    setPassword("");
+    onSuccess(result.data.user);
   };
 
   return (
@@ -95,6 +115,15 @@ export function LoginScreen({ onDevLogin }: LoginScreenProps) {
               </div>
             </div>
 
+            {sessionMessage && !error ? (
+              <p
+                role="status"
+                className="border border-border bg-muted px-4 py-3 text-sm font-medium text-foreground"
+              >
+                {sessionMessage}
+              </p>
+            ) : null}
+
             <form onSubmit={handleSubmit} className="flex flex-col gap-5" noValidate>
               <Field>
                 <FieldLabel htmlFor="admin-login-email">Email</FieldLabel>
@@ -105,7 +134,9 @@ export function LoginScreen({ onDevLogin }: LoginScreenProps) {
                   autoComplete="username"
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
+                  disabled={pending}
                   placeholder="you@inlay.solutions"
+                  required
                 />
               </Field>
 
@@ -119,8 +150,10 @@ export function LoginScreen({ onDevLogin }: LoginScreenProps) {
                     autoComplete="current-password"
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
+                    disabled={pending}
                     placeholder="Enter your password"
                     className="pr-14"
+                    required
                   />
                   <button
                     type="button"
@@ -138,19 +171,23 @@ export function LoginScreen({ onDevLogin }: LoginScreenProps) {
                 </div>
               </Field>
 
-              <MagneticButton
-                type="submit"
-                strength={0.18}
-                className="btn btn-solid mt-2 w-full"
-              >
-                Log in
-              </MagneticButton>
-
-              {import.meta.env.DEV ? (
-                <p className="text-center text-xs font-semibold uppercase tracking-[0.1em] text-muted-foreground">
-                  Local dev preview · opens sample data
+              {error ? (
+                <p
+                  role="alert"
+                  className="border border-white bg-muted px-4 py-3 text-sm font-semibold text-white"
+                >
+                  {error}
                 </p>
               ) : null}
+
+              <MagneticButton
+                type="submit"
+                disabled={pending}
+                strength={0.18}
+                className="btn btn-solid mt-2 w-full disabled:opacity-60"
+              >
+                {pending ? "Signing in…" : "Log in"}
+              </MagneticButton>
             </form>
           </CardContent>
         </Card>

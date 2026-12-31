@@ -520,7 +520,7 @@ Private internal dashboard for the four Inlay co-founders, served at `/admin` on
 It lives inside this same repository, builds as a second Vite HTML entry (`admin/index.html`), and deploys on the same Vercel project with the same Neon Postgres database.
 No new domain, no new repository, and no new Vercel project.
 
-> **Status:** Phase 4 complete — Postgres migration `db/migrations/002_dashboard.sql` (`dashboard` schema with 10 tables) and `docs/database.md` are ready. Migration not yet applied to Neon; no API or login yet.
+> **Status:** Phase 5 complete — `api/admin.ts` login/session/password API, `scrypt` hashing, brute-force rate limiting, `npm run admin:user` CLI, and wired login/forced-password-change screens are ready with full fake-DB tests. No accounts created yet.
 
 ### Not in version 1
 
@@ -901,17 +901,17 @@ inlay/
 │
 ├── api/
 │   ├── contact.ts                # Existing public POST /api/contact
-│   └── admin/                    # ✨ New (planned) — protected /api/admin/* Vercel Functions
+│   └── admin.ts                  # ✨ New — single Vercel Function routing all /api/admin/*
 ├── server/
 │   ├── contact-*.ts, email.ts,   # Existing public enquiry backend
 │   │   enquiries-repo.ts
-│   └── admin/                    # ✨ New (planned) — scrypt auth, sessions, CSRF/origin, repos
+│   └── admin/                    # ✨ New — scrypt passwords, sessions, repo & router
 ├── db/migrations/
 │   ├── 001_enquiries.sql         # Existing public enquiries table
 │   └── 002_dashboard.sql         # ✨ New — dashboard schema (10 tables, docs/database.md)
 ├── scripts/
 │   ├── ...                       # Existing DB, retry, and smoke-test scripts
-│   └── admin-seed.ts             # ✨ New (planned) — interactive CLI to create co-founder accounts
+│   └── admin-user.ts             # ✨ New — CLI: npm run admin:user -- <add|reset|disable|list>
 └── tests/
     ├── contact.test.ts           # Existing contact form tests
     └── admin/                    # ✨ New (planned) — auth, session, and admin API tests
@@ -958,7 +958,7 @@ Every route below returns JSON with `Cache-Control: no-store`, sets no CORS head
 - [x] **Phase 2:** Admin page and layout — `admin/index.html`, `vite.config.ts` multi-entry, `vercel.json` `/admin` route, and `Dashboard Shell`
 - [x] **Phase 3:** Dashboard components — `Stats Cards`, `Data Table`, `Orders Table`, `Overview Chart`, `Kanban Board`, `Calendar`, and `Event Card`
 - [x] **Phase 4:** Database — `db/migrations/002_dashboard.sql` (`dashboard` schema with users, sessions, login_attempts, clients, projects, tasks, meetings, meeting_people, payments, activity) and `docs/database.md`
-- [ ] **Phase 5:** Login — `scrypt` hashing, CLI co-founder seed script, session cookies, login rate limit, and forced first-login password change
+- [x] **Phase 5:** Login — `scrypt` (`N=32768, r=8, p=3`), hashed session cookies (`__Host-`, `HttpOnly`, `Secure`, `SameSite=Strict`, 7d idle / 30d max), single `api/admin.ts` router, `npm run admin:user` CLI (max 4 active), login rate limit, forced first-login password change, wired UI, and fake-DB tests
 - [ ] **Phase 6:** API — `/api/admin/*` Vercel Functions with server-side session checks, Zod validation, and tests
 - [ ] **Phase 7:** Screens — wire Home, Clients, Projects, Tasks, Meetings, and Money to `/api/admin/*`
 - [ ] **Phase 8:** Website enquiries — triage `enquiries` inside `/admin#clients` and convert leads to clients/projects

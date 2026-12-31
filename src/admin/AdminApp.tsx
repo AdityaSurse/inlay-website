@@ -1,18 +1,23 @@
 import { useCallback, useEffect, useState } from "react";
 import { X } from "lucide-react";
+import { Mark } from "@/components/site/mark";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Field, FieldLabel } from "@/components/ui/field";
-import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { AdminIntro, AdminWipe } from "./components/admin-chrome";
 import { DashboardShell } from "./components/dashboard-shell";
+import { fetchMe, logoutRequest, type AuthUser } from "./lib/auth-api";
 import {
-  SAMPLE_USER,
+  getInitials,
   getNavItem,
   readAdminRoute,
   type AdminRoute,
 } from "./lib/routes";
+import {
+  ChangePasswordForm,
+  ForcedPasswordChangeScreen,
+} from "./screens/change-password-screen";
 import { KitScreen } from "./screens/kit-screen";
 import { LoginScreen } from "./screens/login-screen";
 import { WorkspaceScreen } from "./screens/workspace-screens";
@@ -23,7 +28,12 @@ type PanelState =
   | { kind: "password" };
 
 export default function AdminApp() {
-  const [signedIn, setSignedIn] = useState(false);
+  const [authStatus, setAuthStatus] = useState<
+    "checking" | "signed_out" | "signed_in"
+  >("checking");
+  const [user, setUser] = useState<AuthUser | null>(null);
+  const [sessionMessage, setSessionMessage] = useState<string | null>(null);
+  const [pendingRoute, setPendingRoute] = useState<AdminRoute | null>(null);
   const [isKit, setIsKit] = useState(
     () => import.meta.env.DEV && window.location.hash === "#kit",
   );
@@ -33,6 +43,7 @@ export default function AdminApp() {
   const [wipeKey, setWipeKey] = useState(0);
   const [searchQuery, setSearchQuery] = useState("");
   const [panel, setPanel] = useState<PanelState>(null);
+  const [passwordSavedNotice, setPasswordSavedNotice] = useState(false);
 
   const navigate = useCallback((next: AdminRoute) => {
     setRoute((prev) => {
@@ -44,6 +55,30 @@ export default function AdminApp() {
     if (window.location.hash !== nextHash) {
       window.location.hash = nextHash;
     }
+  }, []);
+
+  // Check active session on mount.
+  useEffect(() => {
+    if (import.meta.env.DEV && window.location.hash === "#kit") {
+      setAuthStatus("signed_out");
+      return;
+    }
+    let active = true;
+    const initialRoute = readAdminRoute(window.location.hash);
+    fetchMe().then((result) => {
+      if (!active) return;
+      if (result.ok) {
+        setUser(result.data.user);
+        setAuthStatus("signed_in");
+      } else {
+        setPendingRoute(initialRoute);
+        setUser(null);
+        setAuthStatus("signed_out");
+      }
+    });
+    return () => {
+      active = false;
+    };
   }, []);
 
   useEffect(() => {
@@ -73,18 +108,39 @@ export default function AdminApp() {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [panel]);
 
-  const handleDevLogin = useCallback(() => {
-    if (!import.meta.env.DEV) return;
-    setSignedIn(true);
-    if (!window.location.hash) {
-      window.location.hash = "#home";
-    }
-  }, []);
+  const handleSessionExpired = useCallback(() => {
+    setPendingRoute(route);
+    setPanel(null);
+    setUser(null);
+    setSessionMessage("Your session ended. Log in again to continue.");
+    setAuthStatus("signed_out");
+  }, [route]);
 
-  const handleLogout = useCallback(() => {
+  const handleLoginSuccess = useCallback(
+    (signedInUser: AuthUser) => {
+      setUser(signedInUser);
+      setSessionMessage(null);
+      setAuthStatus("signed_in");
+      if (pendingRoute) {
+        setRoute(pendingRoute);
+        window.location.hash = `#${pendingRoute}`;
+        setPendingRoute(null);
+      } else if (!window.location.hash || window.location.hash === "#kit") {
+        setRoute("home");
+        window.location.hash = "#home";
+      }
+    },
+    [pendingRoute],
+  );
+
+  const handleLogout = useCallback(async () => {
+    await logoutRequest();
     setPanel(null);
     setSearchQuery("");
-    setSignedIn(false);
+    setPasswordSavedNotice(false);
+    setUser(null);
+    setSessionMessage(null);
+    setAuthStatus("signed_out");
   }, []);
 
   // Dev-only component kit route (/admin#kit). Eliminated in production builds.
@@ -92,9 +148,37 @@ export default function AdminApp() {
     return <KitScreen />;
   }
 
-  // Production builds always show LoginScreen in Phase 2/3 (no real auth yet).
-  if (!signedIn || !import.meta.env.DEV) {
-    return <LoginScreen onDevLogin={handleDevLogin} />;
+  if (authStatus === "checking") {
+    return (
+      <main className="on-black admin-root flex min-h-svh items-center justify-center bg-background text-foreground">
+        <div className="flex flex-col items-center gap-4" role="status" aria-live="polite">
+          <Mark className="h-12 w-12 text-white" />
+          <p className="text-sm font-semibold text-muted-foreground">
+            Checking session…
+          </p>
+        </div>
+      </main>
+    );
+  }
+
+  if (authStatus === "signed_out" || !user) {
+    return (
+      <LoginScreen
+        onSuccess={handleLoginSuccess}
+        sessionMessage={sessionMessage}
+      />
+    );
+  }
+
+  if (user.mustChangePassword) {
+    return (
+      <ForcedPasswordChangeScreen
+        user={user}
+        onSuccess={(updated) => setUser(updated)}
+        onLogout={handleLogout}
+        onUnauthorized={handleSessionExpired}
+      />
+    );
   }
 
   return (
@@ -103,17 +187,39 @@ export default function AdminApp() {
       <AdminWipe transitionKey={wipeKey} />
       <DashboardShell
         route={route}
-        user={SAMPLE_USER}
-        sampleDataMode
+        user={{
+          initials: getInitials(user.name),
+          name: user.name,
+          role: user.roleTitle,
+        }}
         searchQuery={searchQuery}
         onSearchChange={setSearchQuery}
         onNavigate={navigate}
         onPrimaryAction={(targetRoute) =>
           setPanel({ kind: "action", route: targetRoute })
         }
-        onChangePassword={() => setPanel({ kind: "password" })}
+        onChangePassword={() => {
+          setPasswordSavedNotice(false);
+          setPanel({ kind: "password" });
+        }}
         onLogout={handleLogout}
       >
+        {passwordSavedNotice ? (
+          <div
+            role="status"
+            className="mx-auto mb-6 flex max-w-6xl items-center justify-between gap-3 border border-foreground bg-muted px-4 py-3 text-sm font-semibold"
+          >
+            <span>Password updated. All other sessions have been signed out.</span>
+            <button
+              type="button"
+              onClick={() => setPasswordSavedNotice(false)}
+              className="min-h-11 cursor-pointer px-2 text-xs font-extrabold underline"
+            >
+              Dismiss
+            </button>
+          </div>
+        ) : null}
+
         <WorkspaceScreen
           route={route}
           searchQuery={searchQuery}
@@ -128,7 +234,7 @@ export default function AdminApp() {
         <div
           role="dialog"
           aria-modal="true"
-          aria-labelledby="admin-preview-dialog-title"
+          aria-labelledby="admin-dialog-title"
           className="on-white fixed inset-0 z-[98] flex items-center justify-center bg-black/70 p-4"
           onClick={() => setPanel(null)}
         >
@@ -140,10 +246,10 @@ export default function AdminApp() {
               <div className="flex items-start justify-between gap-4">
                 <div className="space-y-1">
                   <p className="text-xs font-extrabold uppercase tracking-[0.1em] text-muted-foreground">
-                    Sample data preview
+                    {panel.kind === "password" ? "Account" : "Coming in Phase 6"}
                   </p>
                   <h2
-                    id="admin-preview-dialog-title"
+                    id="admin-dialog-title"
                     className="text-xl font-bold tracking-tight"
                   >
                     {panel.kind === "password"
@@ -162,21 +268,18 @@ export default function AdminApp() {
               </div>
 
               {panel.kind === "password" ? (
-                <div className="space-y-4">
-                  <p className="text-sm text-muted-foreground">
-                    Real password changes with scrypt hashing arrive in Phase 5.
-                  </p>
-                  <Field>
-                    <FieldLabel htmlFor="preview-current-password">
-                      Current password
-                    </FieldLabel>
-                    <Input id="preview-current-password" type="password" disabled placeholder="Phase 5" />
-                  </Field>
-                </div>
+                <ChangePasswordForm
+                  onSuccess={(updated) => {
+                    setUser(updated);
+                    setPanel(null);
+                    setPasswordSavedNotice(true);
+                  }}
+                  onUnauthorized={handleSessionExpired}
+                />
               ) : (
                 <div className="space-y-4">
                   <p className="text-sm text-muted-foreground">
-                    This form will save to Neon Postgres once the admin API is connected in Phase 6.
+                    Saving records here connects to the Neon database in Phase 6.
                   </p>
                   <Field>
                     <FieldLabel htmlFor="preview-item-note">Notes</FieldLabel>
@@ -184,19 +287,18 @@ export default function AdminApp() {
                       id="preview-item-note"
                       rows={3}
                       disabled
-                      placeholder="Not connected yet (Phase 2 preview)"
+                      placeholder="Available in Phase 6"
                     />
                   </Field>
+                  <Button
+                    type="button"
+                    onClick={() => setPanel(null)}
+                    className="admin-btn-compact self-end"
+                  >
+                    Got it
+                  </Button>
                 </div>
               )}
-
-              <Button
-                type="button"
-                onClick={() => setPanel(null)}
-                className="admin-btn-compact self-end"
-              >
-                Got it
-              </Button>
             </CardContent>
           </Card>
         </div>

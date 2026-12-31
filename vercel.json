@@ -3,6 +3,10 @@
   "regions": ["sin1"],
   "rewrites": [
     {
+      "source": "/api/admin/:path*",
+      "destination": "/api/admin?__path=:path*"
+    },
+    {
       "source": "/admin",
       "destination": "/admin/index.html"
     },
@@ -12,6 +16,24 @@
     }
   ],
   "headers": [
+    {
+      "source": "/api/admin",
+      "headers": [
+        {
+          "key": "X-Robots-Tag",
+          "value": "noindex, nofollow"
+        }
+      ]
+    },
+    {
+      "source": "/api/admin/(.*)",
+      "headers": [
+        {
+          "key": "X-Robots-Tag",
+          "value": "noindex, nofollow"
+        }
+      ]
+    },
     {
       "source": "/admin",
       "headers": [

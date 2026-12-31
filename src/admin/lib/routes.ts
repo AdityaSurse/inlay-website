@@ -16,19 +16,19 @@ export interface AdminNavItem {
 
 export const ADMIN_NAV_ITEMS: AdminNavItem[] = [
   { id: "home", label: "Home", href: "#home", primaryAction: "New enquiry" },
-  { id: "clients", label: "Clients", href: "#clients", primaryAction: "New client", badgeCount: 0 },
-  { id: "projects", label: "Projects", href: "#projects", primaryAction: "New project", badgeCount: 0 },
-  { id: "tasks", label: "Tasks", href: "#tasks", primaryAction: "New task", badgeCount: 0 },
-  { id: "meetings", label: "Meetings", href: "#meetings", primaryAction: "New meeting", badgeCount: 0 },
-  { id: "money", label: "Money", href: "#money", primaryAction: "New invoice", badgeCount: 0 },
+  { id: "clients", label: "Clients", href: "#clients", primaryAction: "New client" },
+  { id: "projects", label: "Projects", href: "#projects", primaryAction: "New project" },
+  { id: "tasks", label: "Tasks", href: "#tasks", primaryAction: "New task" },
+  { id: "meetings", label: "Meetings", href: "#meetings", primaryAction: "New meeting" },
+  { id: "money", label: "Money", href: "#money", primaryAction: "New invoice" },
 ];
 
-export const SAMPLE_USER = {
-  initials: "AS",
-  name: "Aditya Surse",
-  role: "CEO & CTO",
-  email: "aditya@inlay.solutions",
-};
+export function getInitials(name: string): string {
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return "?";
+  if (parts.length === 1) return parts[0]!.slice(0, 2).toUpperCase();
+  return `${parts[0]![0] ?? ""}${parts[parts.length - 1]![0] ?? ""}`.toUpperCase();
+}
 
 export function readAdminRoute(hash: string): AdminRoute {
   const clean = hash.replace(/^#/, "").trim().toLowerCase();
