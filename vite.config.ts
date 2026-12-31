@@ -8,5 +8,17 @@ export default defineConfig(({ mode }) => ({
   base: "/",
   plugins: [react(), tailwindcss(), ...(mode === "single" ? [viteSingleFile()] : [])],
   resolve: { alias: { "@": path.resolve(import.meta.dirname, "src") } },
-  build: { outDir: mode === "single" ? "dist-single" : "dist" },
+  build: {
+    outDir: mode === "single" ? "dist-single" : "dist",
+    ...(mode === "single"
+      ? {}
+      : {
+          rollupOptions: {
+            input: {
+              main: path.resolve(import.meta.dirname, "index.html"),
+              admin: path.resolve(import.meta.dirname, "admin/index.html"),
+            },
+          },
+        }),
+  },
 }));
