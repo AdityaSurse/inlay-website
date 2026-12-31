@@ -68,7 +68,9 @@ interface DashboardShellProps {
   route: AdminRoute;
   user: DashboardShellUser;
   sampleDataMode?: boolean;
+  badgeCounts?: Partial<Record<AdminRoute, number>>;
   searchQuery: string;
+  searchResultsSlot?: ReactNode;
   onSearchChange: (value: string) => void;
   onNavigate: (route: AdminRoute) => void;
   onPrimaryAction: (route: AdminRoute) => void;
@@ -81,7 +83,9 @@ export function DashboardShell({
   route,
   user,
   sampleDataMode = false,
+  badgeCounts,
   searchQuery,
+  searchResultsSlot,
   onSearchChange,
   onNavigate,
   onPrimaryAction,
@@ -134,7 +138,7 @@ export function DashboardShell({
       <aside
         aria-label="Admin navigation"
         className={cn(
-          "on-black hidden shrink-0 flex-col border-r border-border bg-background text-foreground transition-[width] duration-200 lg:flex",
+          "on-black hidden shrink-0 flex-col border-r border-border bg-background text-foreground transition-[width] duration-200 lg:sticky lg:top-0 lg:flex lg:h-svh",
           collapsed ? "w-[84px]" : "w-[264px]",
         )}
       >
@@ -194,7 +198,8 @@ export function DashboardShell({
                     {!collapsed ? (
                       <>
                         <span className="flex-1 truncate">{item.label}</span>
-                        {item.badgeCount !== undefined ? (
+                        {(badgeCounts?.[item.id] ?? item.badgeCount) !== undefined &&
+                        (badgeCounts?.[item.id] ?? item.badgeCount)! > 0 ? (
                           <span
                             className={cn(
                               "inline-flex min-w-6 items-center justify-center px-1.5 py-0.5 text-xs font-bold tabular-nums",
@@ -203,7 +208,7 @@ export function DashboardShell({
                                 : "bg-muted text-muted-foreground",
                             )}
                           >
-                            {item.badgeCount}
+                            {badgeCounts?.[item.id] ?? item.badgeCount}
                           </span>
                         ) : null}
                       </>
@@ -307,7 +312,7 @@ export function DashboardShell({
             <span className="text-base font-extrabold tracking-tight">Inlay</span>
           </a>
           <div className="flex items-center gap-2">
-            {sampleDataMode ? (
+            {import.meta.env.DEV && sampleDataMode ? (
               <span className="border border-white px-2 py-1 text-[11px] font-bold uppercase tracking-[0.08em]">
                 SAMPLE DATA
               </span>
@@ -335,7 +340,7 @@ export function DashboardShell({
               </span>
               <span className="font-bold text-foreground">{current.label}</span>
             </nav>
-            {sampleDataMode ? (
+            {import.meta.env.DEV && sampleDataMode ? (
               <span className="hidden border-2 border-foreground bg-foreground px-2.5 py-0.5 text-xs font-extrabold uppercase tracking-[0.08em] text-background lg:inline-flex">
                 SAMPLE DATA
               </span>
@@ -343,7 +348,7 @@ export function DashboardShell({
           </div>
 
           <div className="flex w-full flex-wrap items-center gap-3 sm:w-auto sm:flex-nowrap">
-            <div className="relative min-w-0 flex-1 sm:w-64 sm:flex-none">
+            <div className="relative min-w-0 flex-1 sm:w-72 sm:flex-none">
               <label htmlFor="admin-global-search" className="sr-only">
                 Search workspace
               </label>
@@ -355,11 +360,13 @@ export function DashboardShell({
                 ref={searchRef}
                 id="admin-global-search"
                 type="search"
+                autoComplete="off"
                 value={searchQuery}
                 onChange={(e) => onSearchChange(e.target.value)}
                 placeholder="Search…  (/)"
                 className="admin-search-input pl-9 pr-3"
               />
+              {searchResultsSlot}
             </div>
             <Button
               type="button"
@@ -440,7 +447,8 @@ export function DashboardShell({
                     )}
                   >
                     <span>{item.label}</span>
-                    {item.badgeCount !== undefined ? (
+                    {(badgeCounts?.[item.id] ?? item.badgeCount) !== undefined &&
+                    (badgeCounts?.[item.id] ?? item.badgeCount)! > 0 ? (
                       <span
                         className={cn(
                           "px-2.5 py-0.5 text-base font-bold tabular-nums",
@@ -449,7 +457,7 @@ export function DashboardShell({
                             : "border border-border text-muted-foreground",
                         )}
                       >
-                        {item.badgeCount}
+                        {badgeCounts?.[item.id] ?? item.badgeCount}
                       </span>
                     ) : null}
                   </a>

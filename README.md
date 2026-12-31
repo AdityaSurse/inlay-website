@@ -520,7 +520,7 @@ Private internal dashboard for the four Inlay co-founders, served at `/admin` on
 It lives inside this same repository, builds as a second Vite HTML entry (`admin/index.html`), and deploys on the same Vercel project with the same Neon Postgres database.
 No new domain, no new repository, and no new Vercel project.
 
-> **Status:** Phase 2 complete — `admin/index.html`, login screen, `Dashboard Shell`, and six placeholder screens are built with no database, auth, or API yet (dev-only sample data preview).
+> **Status:** Phase 8 complete — production website enquiries (`environment = 'production'`) appear on Home (**New from the website**) with a count badge beside Clients, atomic convert-to-client (locked with `enquiry_id`), duplicate-email note append, spam/handled actions, and strict plain-text rendering. `api/contact.ts` is untouched.
 
 ### Not in version 1
 
@@ -901,17 +901,17 @@ inlay/
 │
 ├── api/
 │   ├── contact.ts                # Existing public POST /api/contact
-│   └── admin/                    # ✨ New (planned) — protected /api/admin/* Vercel Functions
+│   └── admin.ts                  # ✨ New — single Vercel Function routing all /api/admin/*
 ├── server/
 │   ├── contact-*.ts, email.ts,   # Existing public enquiry backend
 │   │   enquiries-repo.ts
-│   └── admin/                    # ✨ New (planned) — scrypt auth, sessions, CSRF/origin, repos
+│   └── admin/                    # ✨ New — scrypt passwords, sessions, repo & router
 ├── db/migrations/
 │   ├── 001_enquiries.sql         # Existing public enquiries table
-│   └── 002_admin.sql             # ✨ New (planned) — admin, CRM, tasks, meetings, payments, audit
+│   └── 002_dashboard.sql         # ✨ New — dashboard schema (10 tables, docs/database.md)
 ├── scripts/
 │   ├── ...                       # Existing DB, retry, and smoke-test scripts
-│   └── admin-seed.ts             # ✨ New (planned) — interactive CLI to create co-founder accounts
+│   └── admin-user.ts             # ✨ New — CLI: npm run admin:user -- <add|reset|disable|list>
 └── tests/
     ├── contact.test.ts           # Existing contact form tests
     └── admin/                    # ✨ New (planned) — auth, session, and admin API tests
@@ -956,10 +956,10 @@ Every route below returns JSON with `Cache-Control: no-store`, sets no CORS head
 
 - [x] **Phase 1:** README — architecture, diagrams, schema, routes, security rules, and updated `AGENTS.md`
 - [x] **Phase 2:** Admin page and layout — `admin/index.html`, `vite.config.ts` multi-entry, `vercel.json` `/admin` route, and `Dashboard Shell`
-- [ ] **Phase 3:** Dashboard components — `Stats Cards`, `Data Table`, `Orders Table`, `Overview Chart`, `Kanban Board`, `Calendar`, and `Event Card`
-- [ ] **Phase 4:** Database — `db/migrations/002_admin.sql` for admin, sessions, login attempts, clients, projects, tasks, meetings, payments, and audit log
-- [ ] **Phase 5:** Login — `scrypt` hashing, CLI co-founder seed script, session cookies, login rate limit, and forced first-login password change
-- [ ] **Phase 6:** API — `/api/admin/*` Vercel Functions with server-side session checks, Zod validation, and tests
-- [ ] **Phase 7:** Screens — wire Home, Clients, Projects, Tasks, Meetings, and Money to `/api/admin/*`
-- [ ] **Phase 8:** Website enquiries — triage `enquiries` inside `/admin#clients` and convert leads to clients/projects
+- [x] **Phase 3:** Dashboard components — `Stats Cards`, `Data Table`, `Orders Table`, `Overview Chart`, `Kanban Board`, `Calendar`, and `Event Card`
+- [x] **Phase 4:** Database — `db/migrations/002_dashboard.sql` (`dashboard` schema with users, sessions, login_attempts, clients, projects, tasks, meetings, meeting_people, payments, activity) and `docs/database.md`
+- [x] **Phase 5:** Login — `scrypt` (`N=32768, r=8, p=3`), hashed session cookies (`__Host-`, `HttpOnly`, `Secure`, `SameSite=Strict`, 7d idle / 30d max), single `api/admin.ts` router, `npm run admin:user` CLI (max 4 active), login rate limit, forced first-login password change, wired UI, and fake-DB tests
+- [x] **Phase 6:** API — dashboard routes (`users`, `home`, `money/summary`, `search`, `clients`, `projects`, `tasks`, `meetings`, `payments`) inside `api/admin.ts` with `.strict()` Zod checks, `409` optimistic locking, archive/restore, IST date rules, `src/admin/api.ts`, and fake-DB tests
+- [x] **Phase 7:** Screens — wired Home, Clients, Projects, Tasks, Meetings, and Money to `/api/admin/*` with lazy screen chunks, side-panel forms, `409` conflict comparison, 8 s archive Undo, `/` global search, tab-return refresh, and no sample data in production builds
+- [x] **Phase 8:** Website enquiries — read production `enquiries` via protected `/api/admin/enquiries*` routes, Home inbox box, Clients count badge, atomic convert-to-client (`enquiry_id`), duplicate-email append, spam/handled actions, plain-text-only rendering, and fake-DB tests (`api/contact.ts` untouched)
 - [ ] **Phase 9:** Security and launch — `noindex`, security review, tests, live smoke check, and go-live on `inlay.solutions/admin`

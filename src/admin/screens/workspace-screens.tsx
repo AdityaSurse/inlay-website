@@ -30,7 +30,7 @@ const SCREEN_META: Record<AdminRoute, ScreenMeta> = {
     emptyDescription:
       "Once the database and API are connected, this screen will show KPI stats, an overview chart, recent website enquiries, upcoming meetings, and open tasks.",
     actionLabel: "View Clients",
-    note: "Sample data mode — KPI cards and overview chart arrive in Phase 3 and Phase 7.",
+    note: "KPI cards and overview chart connect to Neon in Phase 6 and Phase 7.",
   },
   clients: {
     title: "Clients",
@@ -40,7 +40,7 @@ const SCREEN_META: Record<AdminRoute, ScreenMeta> = {
     emptyDescription:
       "Website enquiries submitted on inlay.solutions will appear here for triage and one-click conversion into won clients.",
     actionLabel: "New client",
-    note: "Sample data mode — enquiry syncing arrives in Phase 8.",
+    note: "Enquiry syncing and conversion connect in Phase 8.",
   },
   projects: {
     title: "Projects",
@@ -50,7 +50,7 @@ const SCREEN_META: Record<AdminRoute, ScreenMeta> = {
     emptyDescription:
       "Create a project from any won client to track scope, due dates, linked tasks, meetings, and payment milestones.",
     actionLabel: "New project",
-    note: "Sample data mode — project creation connects to Neon in Phase 6.",
+    note: "Project creation connects to Neon in Phase 6.",
   },
   tasks: {
     title: "Tasks",
@@ -60,7 +60,7 @@ const SCREEN_META: Record<AdminRoute, ScreenMeta> = {
     emptyDescription:
       "Break client projects into small tasks, assign them to a co-founder, and move them across To do, Doing, and Done.",
     actionLabel: "New task",
-    note: "Sample data mode — the Kanban Board arrives in Phase 3 and Phase 7.",
+    note: "The Kanban Board connects to Neon in Phase 6 and Phase 7.",
   },
   meetings: {
     title: "Meetings",
@@ -70,7 +70,7 @@ const SCREEN_META: Record<AdminRoute, ScreenMeta> = {
     emptyDescription:
       "Add discovery calls, project reviews, and co-founder syncs with agenda notes and attendee tags.",
     actionLabel: "New meeting",
-    note: "Sample data mode — Calendar and Event Cards arrive in Phase 3 and Phase 7.",
+    note: "Calendar and Event Cards connect in Phase 6 and Phase 7.",
   },
   money: {
     title: "Money",
@@ -80,7 +80,7 @@ const SCREEN_META: Record<AdminRoute, ScreenMeta> = {
     emptyDescription:
       "Track pending, paid, overdue, and cancelled payments in INR. GST and full accounting are intentionally outside version 1.",
     actionLabel: "New invoice",
-    note: "Sample data mode — the Orders Table and chart arrive in Phase 3 and Phase 7.",
+    note: "The Orders Table and chart connect in Phase 6 and Phase 7.",
   },
 };
 
@@ -114,7 +114,7 @@ export function WorkspaceScreen({
           role="status"
           className="border-2 border-foreground bg-muted px-4 py-3 text-sm font-semibold text-foreground"
         >
-          Filtering sample view for{" "}
+          Filtering view for{" "}
           <span className="font-extrabold">“{trimmedSearch}”</span> — live search connects in Phase 6.
         </div>
       ) : null}
